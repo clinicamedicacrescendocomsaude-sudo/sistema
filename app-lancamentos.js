@@ -441,7 +441,7 @@ window.emitirNfse = id => {
   const doc=String(c?.documento||'').replace(/\D/g,'');
   // a nota fica presa à consulta: competência = data da consulta, e a data vai na descrição (uma nota por consulta)
   const tipoTxt='Consulta médica pediátrica'; // mesmo texto para todos os tipos de consulta
-  const desc=tipoTxt+(l.consulta_tipo?' realizada em '+fdata(l.data):'')+'.'+(pac?' Paciente: '+pac.nome+'.':'');
+  const desc=tipoTxt+'.'+(pac?' Paciente: '+pac.nome+'.':'');
   abrirModal(`<h3>Emitir NFS-e</h3>
   <div class="card" style="margin:0 0 12px;padding:8px 12px;background:${NFSE_TESTE?'#fff4e0':'#eaf6ee'};font-size:13px">${NFSE_TESTE?'<b>Ambiente de teste:</b> a nota vai para a produção restrita do governo e <b>não tem valor fiscal</b>.':'<b>Nota real:</b> será emitida no Emissor Nacional em nome do consultório.'}</div>
   <div class="fgrid">
