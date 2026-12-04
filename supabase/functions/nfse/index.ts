@@ -7,7 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@5.9.6";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-const REPO = Deno.env.get("GH_REPO") || "";
+const REPO = (Deno.env.get("GH_REPO") || "").trim();
 const WORKFLOW = "nfse-emitir.yml";
 const AUDIENCIA = "consultorio-nfse";
 const SERIE = 1;
@@ -37,10 +37,11 @@ async function config() {
 }
 
 async function acionarRobo(id: string, op: string) {
-  const gh = Deno.env.get("GH_TOKEN"); if (!gh || !REPO) throw new Error("Robô não configurado no servidor (GH_TOKEN / GH_REPO).");
+  const gh = (Deno.env.get("GH_TOKEN") || "").replace(/\s+/g, ""); if (!gh || !REPO) throw new Error("Robô não configurado no servidor (GH_TOKEN / GH_REPO).");
   const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST",
     headers: { Authorization: "Bearer " + gh, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "consultorio-nfse" },
     body: JSON.stringify({ ref: "main", inputs: { id, op } }) });
+  if (r.status !== 204) console.error("dispatch", r.status, gh.slice(0, 11), gh.length, (await r.text()).slice(0, 300));
   return r.status;
 }
 
