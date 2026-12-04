@@ -545,14 +545,106 @@ VIEWS.usuarios = () => {
     <td class="muted" style="font-size:12.5px">${esc(resumoPerm(m.permissoes))}</td><td class="num"><button class="btn sm" onclick="formMembro('${m.id}')">Editar</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nenhum usuário além de você.</td></tr>'}
   </tbody></table></div>`;
 };
-const _painelOrig = VIEWS.painel;
-VIEWS.painel = (...a) => { const r = _painelOrig(...a);
-  if(ehDono()){ const alvo = [...document.querySelectorAll('#view button')].find(b=>/Personalizar painel/.test(b.textContent));
-    const b = document.createElement('button'); b.className='btn'+(alvo?' sm':''); b.textContent='👤 Usuários'; b.style.marginRight='8px'; b.onclick=()=>{ S.view='usuarios'; render(); };
-    if(alvo) alvo.parentNode.insertBefore(b, alvo); else $('#view').prepend(b); }
-  return r; };
+/* Usuários: link no rodapé do menu, logo acima de Sair (só a titular) */
+const _renderUsu = render;
+render = () => { _renderUsu(); let a=document.getElementById('lnkUsuarios');
+  if(!a){ a=document.createElement('a'); a.id='lnkUsuarios'; a.textContent='👤 Usuários'; a.style.cssText='display:block;margin-bottom:6px;cursor:pointer;font-weight:600';
+    a.onclick=()=>{ S.view='usuarios'; render(); window.scrollTo(0,0); }; const f=document.querySelector('.foot'); if(f) f.prepend(a); }
+  a.style.display = ehDono() ? 'block' : 'none'; a.classList.toggle('on', S.view==='usuarios'); };
 // cancelar nota e receber consulta de dia anterior: só a titular
 const _cancelarOrig = window.cancelarNfse;
 window.cancelarNfse = id => ehDono() ? _cancelarOrig(id) : toast('Só a titular cancela nota fiscal.');
 const _baixarOrig = window.baixar;
 window.baixar = id => { const l=byId(S.lanc,id); if(!ehDono() && l && l.data<hoje()){ toast('Consulta de dia anterior: o recebimento é registrado pela titular.'); return; } return _baixarOrig(id); };
+
+/* =====================================================================
+   RELATÓRIOS do consultório: só consultas (receitas), sem despesas
+   ===================================================================== */
+const RQ = {preset:'mes', de:'', ate:'', tipo:'', atend:'', forma:'', nf:'', decl:'', agrupar:'mes', ordem:'data'};
+const RQ0 = JSON.parse(JSON.stringify(RQ));
+const AGR_C = {mes:'Mês', tipo:'Tipo de consulta', atend:'Atendimento', forma:'Forma de pagamento', paciente:'Paciente', tomador:'Nota em nome de'};
+const relConsDados = () => {
+  const [de, ate] = periodoPreset(RQ.preset, RQ);
+  let L = consultas().filter(l => l.data>=de && l.data<=ate);
+  if(RQ.tipo) L = L.filter(l => l.consulta_tipo===RQ.tipo);
+  if(RQ.atend) L = L.filter(l => (l.atendimento||'particular')===RQ.atend);
+  if(RQ.forma) L = L.filter(l => (l.forma_pagamento||'Não informado')===RQ.forma);
+  if(RQ.nf==='emitida') L = L.filter(l => l.nf_emitida); else if(RQ.nf==='pend') L = L.filter(nfPendente); else if(RQ.nf==='sem') L = L.filter(l => !l.nf_emitida);
+  if(RQ.decl==='sim') L = L.filter(l => l.declarado); else if(RQ.decl==='nao') L = L.filter(l => !l.declarado);
+  return {L, de, ate};
+};
+const chaveCons = l => { switch(RQ.agrupar){
+  case 'tipo': return [l.consulta_tipo, TIPOS_CONS[l.consulta_tipo]];
+  case 'atend': { const a=l.atendimento||'particular'; return [a, ATEND[a]]; }
+  case 'forma': { const f=Number(l.valor)>0 ? (l.forma_pagamento||'Não informado') : 'Sem custo'; return [f, f]; }
+  case 'paciente': return [l.cliente_id||'∅', nomeCliPuro(l.cliente_id)||'(sem paciente)'];
+  case 'tomador': { const t=tomadorDe(l); return [t?.id||'∅', t?.nome||'(sem tomador)']; }
+  default: { const m=ym(l.data); return [m, MES_C[+m.slice(5)-1]+'/'+m.slice(0,4)]; } } };
+VIEWS.relatorios = () => {
+  const {L, de, ate} = relConsDados();
+  const sum = a => a.reduce((s,l)=>s+Number(l.valor),0);
+  const cob = L.filter(l=>Number(l.valor)>0), decl = L.filter(l=>l.declarado), comNf = L.filter(l=>l.nf_emitida), pend = L.filter(nfPendente);
+  const tot = sum(L);
+  const G = {}; L.forEach(l => { const [k,n]=chaveCons(l); const g=G[k]=G[k]||{k,n,q:0,c:0,v:0,d:0,nf:0,p:0}; g.q++; if(Number(l.valor)>0) g.c++; g.v+=Number(l.valor); if(l.declarado) g.d+=Number(l.valor); if(l.nf_emitida) g.nf++; if(nfPendente(l)) g.p++; });
+  let GR = Object.values(G); GR.sort(RQ.agrupar==='mes' ? (a,b)=>a.k.localeCompare(b.k) : RQ.agrupar==='tipo' ? (a,b)=>Object.keys(TIPOS_CONS).indexOf(a.k)-Object.keys(TIPOS_CONS).indexOf(b.k) : (a,b)=>b.v-a.v||b.q-a.q);
+  const nAt = ['tipo','atend','forma','nf','decl'].filter(k=>RQ[k]).length;
+  const sel = (k, opts, ph) => `<select onchange="RQ['${k}']=this.value;VIEWS.relatorios()">${ph!=null?`<option value="">${ph}</option>`:''}${opts.map(([v,t])=>`<option value="${esc(v)}" ${RQ[k]===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+  const formas = [...new Set(FORMAS_CONS.concat(consultas().map(l=>l.forma_pagamento).filter(Boolean)))];
+  const L2 = L.slice().sort(RQ.ordem==='valor' ? (a,b)=>b.valor-a.valor : RQ.ordem==='paciente' ? (a,b)=>nomeCliPuro(a.cliente_id).localeCompare(nomeCliPuro(b.cliente_id)) : (a,b)=>b.data.localeCompare(a.data));
+  $('#view').innerHTML = caixaFiltros('relc', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin-bottom:8px">
+    <select onchange="RQ.preset=this.value;render()">${[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].map(([v,t])=>`<option value="${v}" ${RQ.preset===v?'selected':''}>${t}</option>`).join('')}</select>
+    ${RQ.preset==='pers'?`<input type="date" value="${de}" onchange="RQ.de=this.value;VIEWS.relatorios()"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="RQ.ate=this.value;VIEWS.relatorios()">`:''}
+    ${sel('tipo', Object.entries(TIPOS_CONS), 'Todos os tipos de consulta')}
+    ${sel('atend', Object.entries(ATEND), 'Particular e Cartão Serra')}
+    ${sel('forma', formas.map(f=>[f,f]), 'Qualquer forma de pagamento')}
+    ${sel('nf', [['emitida','Com nota emitida'],['pend','Nota pendente'],['sem','Sem nota']], 'Com e sem nota')}
+    ${sel('decl', [['sim','Declaradas (tributável)'],['nao','Não declaradas']], 'Declaradas e não declaradas')}</div>
+    <div class="filters" style="margin:0"><span class="muted">Agrupar por</span>${sel('agrupar', Object.entries(AGR_C))}
+    <span class="grow"></span><button class="btn" onclick="Object.assign(RQ,JSON.parse(JSON.stringify(RQ0)),{agrupar:RQ.agrupar});render()">Limpar filtros</button>
+    ${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarRelCons()">Exportar Excel</button>':''}<button class="btn" onclick="window.print()">PDF / imprimir</button></div></div>`, nAt) + `
+  <p class="muted" style="margin:-4px 0 12px">Período ${fdata(RQ.preset==='tudo'&&L.length?L.map(l=>l.data).sort()[0]:de)} a ${fdata(RQ.preset==='tudo'&&L.length?L.map(l=>l.data).sort().pop():ate)}</p>
+  <div class="grid g4">
+    <div class="card kpi">${kpiHtml('Consultas', L.length, Object.keys(TIPOS_CONS).map(k=>TIPOS_CONS[k].split(' ')[0]+' '+L.filter(l=>l.consulta_tipo===k).length).join(' · '))}</div>
+    <div class="card kpi">${kpiHtml('Faturado', brl(tot), cob.length+' consulta(s) cobrada(s)')}</div>
+    <div class="card kpi">${kpiHtml('Valor médio', brl(cob.length?tot/cob.length:0), 'por consulta cobrada')}</div>
+    <div class="card kpi">${kpiHtml('Declarado (tributável)', brl(sum(decl)), comNf.length+' nota(s) emitida(s)'+(pend.length?' · '+pend.length+' pendente(s)':''), pend.length?'':'')}</div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h3>Faturamento e consultas por mês</h3><div class="chart-box"><canvas id="chRcMes"></canvas></div></div>
+    <div class="card"><h3>Faturamento por ${RQ.agrupar==='mes'?'tipo de consulta':AGR_C[RQ.agrupar].toLowerCase()}</h3><div class="chart-box"><canvas id="chRcPizza"></canvas></div></div>
+  </div>
+  <div class="card" style="margin-top:14px;padding:0"><div style="padding:16px 18px 0"><h3>Resumo por ${AGR_C[RQ.agrupar].toLowerCase()}</h3></div><div class="tbl-wrap" style="max-height:none"><table id="tblRcAgr"><thead><tr><th>${AGR_C[RQ.agrupar]}</th><th class="num">Consultas</th><th class="num">Cobradas</th><th class="num">Faturado</th><th class="num">Declarado</th><th class="num">Notas emitidas</th><th class="num">Notas pendentes</th><th class="num">% do faturado</th></tr></thead><tbody>
+    ${GR.map(g=>`<tr><td><b>${esc(g.n)}</b></td><td class="num">${g.q}</td><td class="num">${g.c}</td><td class="num">${brl(g.v)}</td><td class="num">${g.d?brl(g.d):''}</td><td class="num">${g.nf||''}</td><td class="num ${g.p?'neg':''}">${g.p||''}</td><td class="num muted">${tot&&g.v?(g.v/tot*100).toFixed(1).replace('.',',')+'%':''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">Nenhuma consulta com esses filtros.</td></tr>'}
+    ${GR.length?`<tr><td><b>Total</b></td><td class="num"><b>${L.length}</b></td><td class="num"><b>${cob.length}</b></td><td class="num"><b>${brl(tot)}</b></td><td class="num"><b>${brl(sum(decl))}</b></td><td class="num"><b>${comNf.length}</b></td><td class="num"><b>${pend.length}</b></td><td></td></tr>`:''}
+  </tbody></table></div></div>
+  <div class="card" style="margin-top:14px;padding:0"><div style="padding:16px 18px 0" class="row"><h3 class="grow">Todas as consultas (${L.length})</h3>
+    <select class="no-print" onchange="RQ.ordem=this.value;VIEWS.relatorios()" style="padding:5px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:12px">${[['data','Ordenar por data'],['valor','Por valor'],['paciente','Por paciente']].map(([v,t])=>`<option value="${v}" ${RQ.ordem===v?'selected':''}>${t}</option>`).join('')}</select></div>
+  <div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>Data</th><th>Paciente</th><th>Tipo</th><th>Atendimento</th><th>Nota em nome de</th><th>Pagamento</th><th>Declarado</th><th class="num">Valor</th><th>Nota</th></tr></thead><tbody>
+  ${L2.map(l=>{ const t=tomadorDe(l); return `<tr style="cursor:pointer" onclick="formConsulta('${l.id}')"><td>${fdata(l.data)}</td><td>${esc(nomeCliPuro(l.cliente_id))}</td><td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}</td><td>${esc(t?.nome||'')}</td><td>${esc(Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo')}</td><td>${l.declarado?'Sim':'Não'}</td><td class="num">${brl(l.valor)}</td><td>${pillNf(l)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta com esses filtros.</td></tr>'}
+  </tbody></table></div></div>`;
+  window._relCons = {L:L2, de, ate};
+  // gráfico mês a mês: faturamento (barras) e nº de consultas (linha)
+  const ms = [...new Set(L.map(l=>ym(l.data)))].sort(); const meses=[]; if(ms.length){ let c=ms[0], g=0; while(c<=ms[ms.length-1] && g<400){ meses.push(c); c=ym(addMeses(c+'-01',1)); g++; } }
+  if(meses.length) graficos.push(new Chart($('#chRcMes'),{data:{labels:meses.map(m=>MES_C[+m.slice(5)-1]+'/'+m.slice(2,4)),datasets:[
+    {type:'bar',label:'Faturado',data:meses.map(m=>sum(L.filter(l=>ym(l.data)===m))),backgroundColor:CORES[0],borderRadius:4,borderSkipped:'bottom',maxBarThickness:22,yAxisID:'y'},
+    {type:'line',label:'Consultas',data:meses.map(m=>L.filter(l=>ym(l.data)===m).length),borderColor:CORES[1],backgroundColor:CORES[1],tension:.3,yAxisID:'y1'}]},
+    options:{...optsBar(), scales:{...(optsBar().scales||{}), y1:{position:'right',beginAtZero:true,grid:{display:false},ticks:{precision:0}}}}}));
+  else $('#chRcMes').parentElement.innerHTML='<div class="empty">Sem dados.</div>';
+  const ag0=RQ.agrupar; if(ag0==='mes') RQ.agrupar='tipo'; const pz={}; L.forEach(l=>{ const [,n]=chaveCons(l); pz[n]=(pz[n]||0)+Number(l.valor); }); RQ.agrupar=ag0;
+  let pares=Object.entries(pz).filter(p=>p[1]>0).sort((a,b)=>b[1]-a[1]); if(pares.length>8){ const r=pares.slice(7).reduce((s,p)=>s+p[1],0); pares=pares.slice(0,7).concat([['Outros',r]]); }
+  if(pares.length) graficos.push(new Chart($('#chRcPizza'),{type:'doughnut',data:{labels:pares.map(p=>p[0]),datasets:[{data:pares.map(p=>p[1]),backgroundColor:pares.map((p,i)=>CORES[i]),borderColor:'#fff',borderWidth:2}]},
+    options:{maintainAspectRatio:false,cutout:'62%',plugins:{legend:{position:'right',labels:{boxWidth:10,color:'#5f6670'}},tooltip:{callbacks:{label:c=>' '+c.label+': '+brl(c.raw)+(tot?' ('+(c.raw/tot*100).toFixed(1).replace('.',',')+'%)':'')}}}}}));
+  else $('#chRcPizza').parentElement.innerHTML='<div class="empty">Sem faturamento no filtro.</div>';
+};
+window.exportarRelCons = () => { const {L,de,ate} = window._relCons||{L:[]}; const wb=XLSX.utils.book_new();
+  const t=$('#tblRcAgr'); if(t) XLSX.utils.book_append_sheet(wb, XLSX.utils.table_to_sheet(t,{raw:false}), 'Por '+AGR_C[RQ.agrupar].slice(0,24));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(L.map(l=>{ const p=byId(S.clientes,l.cliente_id), tm=tomadorDe(l);
+    return {Data:fdata(l.data), Paciente:p?.nome||'', Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'], 'Nota em nome de':tm?.nome||'', 'CPF do tomador':tm?.documento||'', 'Forma de pagamento':Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo', Valor:Number(l.valor), Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||''}; })), 'Consultas');
+  XLSX.writeFile(wb, `relatorio_consultas_${de}_a_${ate}.xlsx`); };
+
+/* painel: só indicadores de consultório, nada de despesas, contas ou cartões */
+['saldo','rec_mes','desp_mes','res_mes','a_receber','a_pagar','vencidos','graf_cat','graf_cat_rec','prox_venc','lista_venc','saldos','cartoes_lim','atraso_cli','prox_rec'].forEach(k=>delete WIDGETS.fin[k]);
+WIDGETS.fin.graf_fluxo = {t:'Gráfico: faturamento, 12 meses', tam:'card', f:()=>`<h3>Faturamento, últimos 12 meses</h3><div class="chart-box"><canvas></canvas></div>`, depois:(c,el)=>{
+  const meses=[]; for(let i=11;i>=0;i--) meses.push(ym(addMeses(S.mes+'-01',-i)));
+  graficos.push(new Chart(el.querySelector('canvas'),{type:'bar',data:{labels:meses.map(m=>MES_C[+m.slice(5)-1]+'/'+m.slice(2,4)),datasets:[
+    {label:'Faturado',data:meses.map(m=>consultas().filter(l=>ym(l.data)===m).reduce((s,l)=>s+Number(l.valor),0)),backgroundColor:CORES[0],borderRadius:4,borderSkipped:'bottom',maxBarThickness:16}]},options:optsBar()})); }};

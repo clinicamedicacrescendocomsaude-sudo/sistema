@@ -97,13 +97,12 @@ function pintarNotas(){
       ${sel('origem',Object.entries(NF_ORIG),'Qualquer origem')}
     </div>
     <div class="filters" style="margin-bottom:8px">
-      ${multiSel('clis','Clientes',clisOpt,'notas')}
+      ${multiSel('clis','Pacientes / tomadores',clisOpt,'notas')}
       
-      ${multiSel('cats','Categorias',catsOpt,'notas')}
       <span class="muted">Valor de</span><input type="number" step="0.01" min="0" data-fid="vmin-notas" value="${NF.vmin}" placeholder="mín." style="width:95px" onchange="relSet('vmin',this.value,'notas')"><span class="muted">a</span><input type="number" step="0.01" min="0" data-fid="vmax-notas" value="${NF.vmax}" placeholder="máx." style="width:95px" onchange="relSet('vmax',this.value,'notas')">
     </div>
     <div class="filters" style="margin-bottom:0">
-      <span class="muted">Ordenar</span>${sel('ordem',[['data_desc','Mais recentes primeiro'],['data','Mais antigas primeiro'],['numero','Nº da nota'],['valor','Maior valor'],['cliente','Cliente (A-Z)']])}
+      <span class="muted">Ordenar</span>${sel('ordem',[['data_desc','Mais recentes primeiro'],['data','Mais antigas primeiro'],['numero','Nº da nota'],['valor','Maior valor'],['cliente','Paciente (A-Z)']])}
       <span class="grow"></span>
       <button class="btn" onclick="notasLimpar()">Limpar filtros</button>
       <button class="btn" onclick="exportarNotas()">Exportar Excel</button>
@@ -121,7 +120,7 @@ function pintarNotas(){
     <div class="card kpi"><div class="lbl">Recebido sem nota</div><div class="val ${qtd('pendente')?'neg':''}">${brl(soma('pendente'))}</div><div class="sub">${qtd('pendente')} receita(s) declarada(s) aguardando nota</div></div>
     ${temCanc?`<div class="card kpi"><div class="lbl">Canceladas</div><div class="val">${brl(soma('cancelada'))}</div><div class="sub">${qtd('cancelada')} nota(s)</div></div>`:''}
   </div>
-  <div class="card" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Nº da nota</th><th>Data</th><th>Cliente</th><th>Descrição</th><th>Situação</th><th class="num">Valor</th><th class="no-print"></th></tr></thead><tbody>
+  <div class="card" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Nº da nota</th><th>Data</th><th>Paciente</th><th>Descrição</th><th>Situação</th><th class="num">Valor</th><th class="no-print"></th></tr></thead><tbody>
   ${L.map(x=>`<tr><td><b>${esc(String(x.numero||'—'))}</b>${origem(x)}</td><td>${fdata(x.data)}</td><td>${esc(nomeCli(x.l.cliente_id))}</td><td>${esc(x.l.descricao||'')}</td><td>${pill(x)}</td><td class="num">${brl(x.l.valor)}</td><td class="num no-print" style="white-space:nowrap">${acoes(x)}</td></tr>`).join('')
     || `<tr><td colspan="7" class="empty">Nada encontrado com esses filtros.</td></tr>`}
   ${L.length?`<tr><td colspan="5"><b>Total (${L.length})</b></td><td class="num"><b>${brl(L.reduce((t,x)=>t+Number(x.l.valor),0))}</b></td><td class="no-print"></td></tr>`:''}
