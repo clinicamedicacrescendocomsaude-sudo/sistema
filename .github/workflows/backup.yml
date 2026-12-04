@@ -1,0 +1,49 @@
+name: Backup diario
+# Todo dia: copia todas as tabelas do sistema, cifra com a senha BACKUP_SENHA e guarda
+# como arquivo do GitHub Actions por 90 dias. A consulta diária também mantém o
+# banco ativo (o Supabase gratuito pausa depois de 7 dias sem uso).
+# Para abrir um backup: baixe o arquivo em Actions > Backup diario > Artifacts e rode
+#   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in backup.json.gz.enc -out backup.json.gz && gunzip backup.json.gz
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+  actions: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copiar os dados
+        shell: python
+        run: |
+          import os, re, json, urllib.request
+          txt = open("config.js", encoding="utf-8").read()
+          url = re.search(r"SUPABASE_URL\s*=\s*'([^']+)'", txt).group(1)
+          chave = re.search(r"SUPABASE_KEY\s*=\s*'([^']+)'", txt).group(1)
+          req = urllib.request.Request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=consultorio-nfse",
+                                       headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+          tok = json.load(urllib.request.urlopen(req, timeout=30))["value"]
+          req = urllib.request.Request(url + "/functions/v1/nfse", data=json.dumps({"acao": "backup"}).encode(), method="POST",
+                                       headers={"apikey": chave, "x-robo-token": tok, "Content-Type": "application/json"})
+          dados = json.load(urllib.request.urlopen(req, timeout=120))
+          if "erro" in dados: raise SystemExit("Erro no backup: " + dados["erro"])
+          json.dump(dados, open("/tmp/backup.json", "w"), ensure_ascii=False)
+          print("Tabelas copiadas:", {k: len(v) for k, v in dados.items() if isinstance(v, list)})
+      - name: Cifrar
+        env:
+          BACKUP_SENHA: ${{ secrets.BACKUP_SENHA }}
+        run: |
+          if [ -z "$BACKUP_SENHA" ]; then echo "::error::Falta o segredo BACKUP_SENHA no repositório. O backup não foi guardado."; rm -f /tmp/backup.json; exit 1; fi
+          gzip -9 /tmp/backup.json
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in /tmp/backup.json.gz -out backup.json.gz.enc -pass env:BACKUP_SENHA
+          rm -f /tmp/backup.json.gz
+          ls -l backup.json.gz.enc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ github.run_number }}
+          path: backup.json.gz.enc
+          retention-days: 90
