@@ -440,7 +440,7 @@ window.emitirNfse = id => {
   if(l.nf_emitida){ toast('Este lançamento já tem nota fiscal'+(l.nf_numero?' (nº '+l.nf_numero+')':'')+'.'); return; }
   const doc=String(c?.documento||'').replace(/\D/g,'');
   // a nota fica presa à consulta: competência = data da consulta, e a data vai na descrição (uma nota por consulta)
-  const tipoTxt={primeira:'Primeira consulta pediátrica',puericultura:'Consulta pediátrica de puericultura',retorno:'Consulta pediátrica de retorno'}[l.consulta_tipo]||'Consulta médica pediátrica';
+  const tipoTxt={primeira:'Primeira consulta pediátrica',puericultura:'Consulta pediátrica de puericultura',retorno:'Consulta pediátrica de retorno',cortesia:'Consulta pediátrica (cortesia)'}[l.consulta_tipo]||'Consulta médica pediátrica';
   const desc=tipoTxt+(l.consulta_tipo?' realizada em '+fdata(l.data):'')+'.'+(pac?' Paciente: '+pac.nome+'.':'');
   abrirModal(`<h3>Emitir NFS-e</h3>
   <div class="card" style="margin:0 0 12px;padding:8px 12px;background:${NFSE_TESTE?'#fff4e0':'#eaf6ee'};font-size:13px">${NFSE_TESTE?'<b>Ambiente de teste:</b> a nota vai para a produção restrita do governo e <b>não tem valor fiscal</b>.':'<b>Nota real:</b> será emitida no Emissor Nacional em nome do consultório.'}</div>

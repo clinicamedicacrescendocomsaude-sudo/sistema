@@ -3,7 +3,8 @@
    Consultas (cada uma é a receita), pacientes e responsáveis, tabela de preços.
    Carregado por último: substitui as telas de cadastro e o menu do Finanças B&B.
    ===================================================================== */
-const TIPOS_CONS = {primeira:'Primeira consulta', puericultura:'Puericultura', retorno:'Retorno'};
+const TIPOS_CONS = {primeira:'Primeira consulta', puericultura:'Puericultura', retorno:'Retorno', cortesia:'Cortesia'};
+const TIPOS_PRECO = ['primeira','puericultura','retorno']; // cortesia é sempre sem custo
 const ATEND = {particular:'Particular', cartao_serra:'Cartão Serra'};
 const FORMAS_CONS = ['Pix','Dinheiro','Cartão de débito','Cartão de crédito','Transferência'];
 const PARENTESCOS = ['mãe','pai','avó','avô','tia','tio','madrasta','padrasto','tutora','tutor','irmã','irmão','outro'];
@@ -43,11 +44,11 @@ const consultas = () => S.lanc.filter(l => l.consulta_tipo);
 const consDoPac = id => consultas().filter(l => l.cliente_id===id).sort((a,b)=>(b.data+(b.consulta_hora||'')).localeCompare(a.data+(a.consulta_hora||'')));
 const tomadorDe = l => byId(S.clientes, l.tomador_id) || repDeCli(byId(S.clientes,l.cliente_id)) || byId(S.clientes,l.cliente_id);
 const hhmm = t => t ? String(t).slice(0,5) : '';
-const pillSit = l => l.pago ? (Number(l.valor)>0 ? '<span class="pill ok">Pago</span>' : '<span class="pill neu">Sem custo</span>') : (l.data<hoje() ? '<span class="pill late">A receber</span>' : '<span class="pill wait">A receber</span>');
+const pillSit = l => l.pago ? (Number(l.valor)>0 ? '<span class="pill ok">Pago</span>' : `<span class="pill neu">${l.consulta_tipo==='cortesia'?'Cortesia':'Sem custo'}</span>`) : (l.data<hoje() ? '<span class="pill late">A receber</span>' : '<span class="pill wait">A receber</span>');
 const pillNf = l => l.nf_emitida ? `<a class="pill ok" style="cursor:pointer;text-decoration:none" title="Baixar a nota" onclick="event.stopPropagation();baixarDanfse('${l.id}')">NF ${esc(l.nf_numero||'')}</a>`
   : nfPendente(l) ? `<a class="pill" style="cursor:pointer;text-decoration:none;background:#fff4e0;color:#9a5b00;font-weight:700" onclick="event.stopPropagation();emitirNfse('${l.id}')">emitir NF</a>` : '';
 // último atendimento cobrado (primeira consulta ou puericultura) antes desta data
-const ultimaCobrada = (pacId, data, ignorar) => consultas().filter(l => l.cliente_id===pacId && l.id!==ignorar && l.consulta_tipo!=='retorno' && l.data<=data).sort((a,b)=>b.data.localeCompare(a.data))[0];
+const ultimaCobrada = (pacId, data, ignorar) => consultas().filter(l => l.cliente_id===pacId && l.id!==ignorar && !['retorno','cortesia'].includes(l.consulta_tipo) && Number(l.valor)>0 && l.data<=data).sort((a,b)=>b.data.localeCompare(a.data))[0];
 const diasEntreD = (a,b) => Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/86400000);
 
 /* ---------- botão principal e abertura de lançamentos de consulta ---------- */
@@ -98,7 +99,7 @@ VIEWS.consultas = () => {
     ${CQ.preset==='pers'?`<input type="date" value="${de}" onchange="CQ.de=this.value;VIEWS.consultas()"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="CQ.ate=this.value;VIEWS.consultas()">`:''}
     ${sel('tipo', Object.entries(TIPOS_CONS), 'Todos os tipos')}
     ${sel('atend', Object.entries(ATEND), 'Particular e Cartão Serra')}
-    ${sel('sit', [['pago','Pagas'],['aberto','A receber'],['zero','Sem custo (retorno)']], 'Qualquer situação')}
+    ${sel('sit', [['pago','Pagas'],['aberto','A receber'],['zero','Sem custo (retorno ou cortesia)']], 'Qualquer situação')}
     ${sel('forma', FORMAS_CONS.map(f=>[f,f]), 'Qualquer forma de pagamento')}
     ${sel('nf', [['pend','Nota pendente'],['emitida','Com nota']], 'Com e sem nota')}
     <button class="btn" onclick="Object.assign(CQ,JSON.parse(JSON.stringify(CQ0)),{busca:CQ.busca});render()">Limpar filtros</button></div></div>`, nAt)}
@@ -136,7 +137,7 @@ window.formConsulta = (id, pre={}) => {
     <div class="f s2"><span>Atendimento</span><div class="seg" id="cqAt">${Object.entries(ATEND).map(([k,t])=>`<button type="button" data-a="${k}">${t}</button>`).join('')}</div></div>
     <div class="s4 muted" id="cqAviso" style="font-size:13px;margin:-4px 0 10px"></div>
     <label class="f"><span>Valor (R$)</span><input id="cqValor" type="number" step="0.01" min="0" value="${l.valor}"></label>
-    <label class="f"><span>Situação</span><select id="cqSit"><option value="pago">Pago</option><option value="aberto">A receber</option><option value="zero">Sem custo (retorno)</option></select></label>
+    <label class="f"><span>Situação</span><select id="cqSit"><option value="pago">Pago</option><option value="aberto">A receber</option><option value="zero">Sem custo</option></select></label>
     <label class="f" id="cqFormaW"><span>Forma de pagamento</span><select id="cqForma">${FORMAS_CONS.concat(l.forma_pagamento&&!FORMAS_CONS.includes(l.forma_pagamento)?[l.forma_pagamento]:[]).map(f=>`<option ${l.forma_pagamento===f?'selected':''}>${f}</option>`).join('')}</select></label>
     <label class="f" id="cqTomW"><span>Nota em nome de</span><select id="cqTom"></select></label>
     <label class="f s4"><span>Observações</span><input id="cqObs" value="${esc(l.obs||'')}" placeholder="Opcional"></label>
@@ -156,15 +157,18 @@ window.formConsulta = (id, pre={}) => {
   const pintaAt = () => document.querySelectorAll('#cqAt button').forEach(x=>x.classList.toggle('on', x.dataset.a===at));
   const sugerir = () => { const p=pac(), data=$('#cqData').value, av=$('#cqAviso'); let msg='';
     if(p && !at){ at = p.atendimento || 'particular'; pintaAt(); }
-    let preco = precoTabela(tipo, at||'particular');
+    let preco = tipo==='cortesia' ? 0 : precoTabela(tipo, at||'particular');
+    if(tipo==='cortesia') msg = 'Cortesia: sem custo e sem nota fiscal.';
     if(tipo==='retorno' && p){ const u=ultimaCobrada(p.id, data, ed?.id);
       if(u && diasEntreD(u.data, data) <= prazoRetorno()){ preco=0; msg=`Retorno dentro de ${prazoRetorno()} dias da consulta de ${fdata(u.data)} (${diasEntreD(u.data,data)} dias): sem custo.`; }
       else { msg = u ? `<span class="neg">Fora do prazo: a última consulta cobrada foi em ${fdata(u.data)} (${diasEntreD(u.data,data)} dias). Confira se o retorno deve ser cobrado.</span>` : '<span class="neg">Não há consulta cobrada anterior deste paciente. Confira o tipo.</span>'; } }
-    if(preco===null && tipo!=='retorno') msg += (msg?' ':'') + 'Sem valor na tabela de preços para este tipo. Digite o valor ou preencha a tabela em Gestão > Tabela de preços.';
+    if(preco===null && tipo!=='retorno' && tipo!=='cortesia') msg += (msg?' ':'') + 'Sem valor na tabela de preços para este tipo. Digite o valor ou preencha a tabela em Gestão > Tabela de preços.';
     av.innerHTML = msg;
     if(!valorManual && preco!==null){ $('#cqValor').value = preco ? preco.toFixed(2) : '0.00'; $('#cqSit').value = preco===0 ? 'zero' : ($('#cqSit').value==='zero'?'pago':$('#cqSit').value); }
     ajusta(); };
-  const ajusta = () => { const s=$('#cqSit').value, v=Number($('#cqValor').value)||0;
+  const ajusta = () => { const cort = tipo==='cortesia'; if(cort){ $('#cqValor').value='0.00'; $('#cqSit').value='zero'; }
+    $('#cqValor').disabled = cort || !!(ed && ed.nf_emitida); $('#cqSit').disabled = cort;
+    const s=$('#cqSit').value, v=Number($('#cqValor').value)||0;
     $('#cqFormaW').classList.toggle('hidden', s!=='pago'); $('#cqTomW').classList.toggle('hidden', s==='zero' || v===0);
     if($('#cqNfW')) $('#cqNfW').classList.toggle('hidden', s!=='pago' || v===0); };
   $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
@@ -436,7 +440,7 @@ VIEWS.config = () => {
   $('#view').innerHTML = `<div class="card" style="max-width:720px"><h3>Tabela de preços</h3>
     <p class="muted" style="font-size:13px;margin-top:0">O valor entra sozinho ao registrar a consulta, e pode ser alterado em cada uma.</p>
     <table><thead><tr><th>Tipo</th>${Object.values(ATEND).map(t=>`<th class="num">${t}</th>`).join('')}</tr></thead><tbody>
-    ${Object.entries(TIPOS_CONS).map(([k,t])=>`<tr><td>${t}${k==='retorno'?'<br><span class="muted" style="font-size:12px">cobrado só fora do prazo</span>':''}</td>${Object.keys(ATEND).map(a=>`<td class="num"><input type="number" step="0.01" min="0" data-a="${a}" data-t="${k}" value="${P[a]?.[k]??''}" style="width:120px;text-align:right" ${ehDono()?'':'disabled'}></td>`).join('')}</tr>`).join('')}
+    ${Object.entries(TIPOS_CONS).filter(([k])=>TIPOS_PRECO.includes(k)).map(([k,t])=>`<tr><td>${t}${k==='retorno'?'<br><span class="muted" style="font-size:12px">cobrado só fora do prazo</span>':''}</td>${Object.keys(ATEND).map(a=>`<td class="num"><input type="number" step="0.01" min="0" data-a="${a}" data-t="${k}" value="${P[a]?.[k]??''}" style="width:120px;text-align:right" ${ehDono()?'':'disabled'}></td>`).join('')}</tr>`).join('')}
     </tbody></table>
     <div class="fgrid" style="margin-top:14px"><label class="f"><span>Retorno sem custo até (dias)</span><input id="cfgPrazo" type="number" min="0" value="${prazoRetorno()}" ${ehDono()?'':'disabled'}></label></div>
     ${ehDono()?'<div class="modal-actions"><button class="btn pri" id="cfgOk">Salvar</button></div>':''}</div>`;
