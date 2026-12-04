@@ -24,10 +24,10 @@ function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('sh
 function cpfValido(v){ const d=dig(v); if(d.length!==11||/^(\d)\1+$/.test(d)) return false;
   for(let t=9;t<11;t++){ let s=0; for(let i=0;i<t;i++) s+=Number(d[i])*(t+1-i); if(((s*10)%11)%10!==Number(d[t])) return false; } return true; }
 const PAGAMENTOS = ['Pix','Dinheiro','Cartão de débito','Cartão de crédito','Transferência','Boleto','Débito automático'];
-const CAMPOS_RESP = ['data_nascimento','telefone','telefone2','email','cep','logradouro','numero','complemento','bairro','cidade','uf','cod_ibge','origem','observacoes','nome_receita'];
+const CAMPOS_RESP = ['data_nascimento','genero','apelido','rg','orgao_rg','estado_civil','profissao','telefone','telefones_extra','email','email2','cep','tipo_logradouro','logradouro','numero','complemento','bairro','cidade','uf','cod_ibge','endereco','ativo','origem','indicado_por','observacoes','nome_receita'];
 const CAMPOS_PAC = ['data_nascimento','sexo','parentesco','cpf','plano','observacoes'];
 const PARENTESCOS = ['Filho(a)','Neto(a)','Enteado(a)','Sobrinho(a)','Irmão(ã)','Sob guarda/tutela','Outro'];
-const ORIGENS = ['Indicação de paciente','Indicação médica','Instagram','Google','Convênio/plano','Outro'];
+const ORIGENS = ['Indicação de paciente','Indicação de médico ou profissional','Instagram','Google','Convênio/plano','Maternidade / hospital','Já era paciente','Outro'];
 const fcep = v => { const d=dig(v); return d.length===8 ? d.replace(/(\d{5})(\d{3})/,'$1-$2') : (v||''); };
 const wa = v => { const d=dig(v); return d.length>=10 ? 'https://wa.me/55'+d : ''; };
 
@@ -58,6 +58,8 @@ const api = DEMO ? demoApi() : {
   async ultimasNotas(n){ const {data,error}=await sb.from('notas').select('*').order('created_at',{ascending:false}).limit(n); if(error) throw error; return data; },
   async nota(id){ const {data,error}=await sb.from('notas').select('*').eq('id',id).single(); if(error) throw error; return data; },
   async notasDoResponsavel(id){ const {data,error}=await sb.from('notas').select('id,numero,ndps,competencia,valor,status,cancel_status,ambiente,paciente_nome').eq('responsavel_id',id).order('created_at',{ascending:false}).limit(12); if(error) throw error; return data; },
+  async notasResumo(){ const {data,error}=await sb.from('notas').select('id,responsavel_id,status,cancel_status,ambiente').eq('ambiente','producao'); if(error) throw error; return data; },
+  async lancamentosDoResponsavel(id){ const {data,error}=await sb.from('lancamentos').select('*').eq('responsavel_id',id); if(error) throw error; return data; },
   async categorias(){ const {data,error}=await sb.from('categorias').select('*').order('tipo').order('ordem').order('nome'); if(error) throw error; return data; },
   async salvarCategoria(c){ const {error}= c.id ? await sb.from('categorias').update({nome:c.nome,ativo:c.ativo}).eq('id',c.id) : await sb.from('categorias').insert({tipo:c.tipo,nome:c.nome}); if(error) throw error; },
   async lancamentos(de,ate){ const {data,error}=await sb.from('lancamentos').select('*, categorias(nome), responsaveis(nome), notas(numero,ambiente)').gte('data',de).lte('data',ate).order('data').order('created_at'); if(error) throw error; return data; },
@@ -103,6 +105,8 @@ function demoApi(){
   const comRel=x=>({...x,categorias:x.categoria_id?{nome:D.cats.find(c=>c.id===x.categoria_id)?.nome}:null,responsaveis:x.responsavel_id?{nome:D.resp.find(r=>r.id===x.responsavel_id)?.nome}:null});
   return {
     async notasDoResponsavel(id){ return copia(D.notas.filter(n=>n.responsavel_id===id)); },
+    async notasResumo(){ return copia(D.notas); },
+    async lancamentosDoResponsavel(id){ return copia(D.lanc.filter(x=>x.responsavel_id===id)); },
     async categorias(){ return copia(D.cats); },
     async salvarCategoria(c){ if(c.id) Object.assign(D.cats.find(x=>x.id===c.id),{nome:c.nome,ativo:c.ativo}); else D.cats.push({id:uid(),tipo:c.tipo,nome:c.nome,ordem:99,ativo:true}); },
     async lancamentos(de,ate){ return copia(D.lanc.filter(x=>x.data>=de&&x.data<=ate).sort((a,b)=>a.data.localeCompare(b.data)).map(comRel)); },
@@ -166,13 +170,13 @@ const ICON = {
   config:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
 };
 const NAV=[{id:'painel',t:'Painel'},{id:'notas',t:'Notas fiscais'},{id:'lancamentos',t:'Lançamentos'},{id:'responsaveis',t:'Clientes'},{id:'relatorio',t:'Relatório mensal'},{id:'config',t:'Configurações'}];
-function montarNav(){ $('#nav').innerHTML=NAV.map(n=>`<a data-v="${n.id}" class="${S.view===n.id?'on':''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n.id]}</svg>${n.t}</a>`).join('');
+function montarNav(){ $('#nav').innerHTML=NAV.map(n=>`<a data-v="${n.id}" class="${S.view===n.id||(S.view==='cliente'&&n.id==='responsaveis')?'on':''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n.id]}</svg>${n.t}</a>`).join('');
   $('#nav').querySelectorAll('a').forEach(a=>a.onclick=()=>ir(a.dataset.v)); }
 function ir(v){ S.view=v; document.body.classList.remove('menu-aberto'); montarNav(); render(); }
 async function render(){
   $('#title').textContent=NAV.find(n=>n.id===S.view)?.t||''; $('#topExtra').innerHTML='';
   const v=$('#view'); v.innerHTML='<div class="prog"><div class="spin"></div>Carregando...</div>';
-  try{ S.cfg=await api.config(); await ({painel:vPainel,notas:vNotas,lancamentos:vLanc,responsaveis:vResp,relatorio:vRelatorio,config:vConfig})[S.view](v); }
+  try{ S.cfg=await api.config(); await ({painel:vPainel,notas:vNotas,lancamentos:vLanc,responsaveis:vResp,cliente:vCliente,relatorio:vRelatorio,config:vConfig})[S.view](v); }
   catch(e){ v.innerHTML=`<div class="card"><b>Não consegui carregar.</b><div class="err">${esc(e.message)}</div></div>`; }
 }
 const faixaTeste=()=> S.cfg?.ambiente==='restrita' ? `<div class="amb-teste"><b>Modo de teste.</b> As notas vão para o ambiente de testes do governo (produção restrita) e <b>não têm valor fiscal</b>. Quando tudo estiver conferido, a titular muda para produção em Configurações.</div>` : '';
@@ -380,9 +384,9 @@ window.baixarLancamento=async id=>{ const x=(window._lanc||[]).find(l=>l.id===id
   <div class="fgrid"><label class="f"><span>Data</span><input id="bxData" type="date" value="${hoje()}"></label><label class="f"><span>Forma</span><select id="bxForma">${optsDe(PAGAMENTOS,x.forma_pagamento,'Não informar')}</select></label></div>
   <div class="err" id="bxErr"></div><div class="modal-actions"><button class="btn" onclick="fecharModal()">Voltar</button><button class="btn pri" id="bxOk">Confirmar</button></div>`);
   $('#bxOk').onclick=async()=>{ try{ await api.salvarLancamento({id,situacao:'pago',data:$('#bxData').value||hoje(),forma_pagamento:$('#bxForma').value||null}); fecharModal(); toast('Lançamento baixado.'); render(); }catch(e){ $('#bxErr').textContent=e.message; } }; };
-window.editarLancamento=async(id,tipoNovo)=>{
+window.editarLancamento=async(id,tipoNovo,respId)=>{
   if(!S.cats) S.cats=await api.categorias(); if(!S.resp.length) S.resp=await api.responsaveis().catch(()=>[]);
-  const x=id?(window._lanc||[]).find(l=>l.id===id):{tipo:tipoNovo||'saida',data:S.mes===hoje().slice(0,7)?hoje():S.mes+'-01',situacao:'pago'};
+  const x=id?(window._lanc||[]).find(l=>l.id===id):{tipo:tipoNovo||'saida',data:S.view==='cliente'||S.mes===hoje().slice(0,7)?hoje():S.mes+'-01',situacao:'pago',responsavel_id:respId||null,categoria_id:respId?(S.cats.find(c=>c.tipo==='entrada'&&c.nome==='Consultas')||{}).id:null};
   let tipo=x.tipo;
   abrirModal(`<h3>${id?'Editar lançamento':(tipo==='entrada'?'Nova entrada':'Nova saída')}</h3>
   ${x.nota_id?'<div class="aviso">Lançamento gerado pela nota fiscal. Para desfazê-lo, cancele a nota.</div>':''}
@@ -428,62 +432,164 @@ window.exportarLancCsv=()=>{ const l=window._lanc||[]; const c=v=>'"'+String(v??
   const blob=new Blob(['\ufeff'+linhas.join('\r\n')],{type:'text/csv;charset=utf-8'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`Fluxo de caixa ${S.mes}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); };
 
 /* ---------------- clientes (responsáveis e pacientes) ---------------- */
+const ESTADOS_CIVIS = ['solteiro(a)','casado(a)','divorciado(a)','viúvo(a)','separado(a) judicialmente','em união estável'];
+const TIPOS_LOG = ['Rua','Avenida','Travessa','Praça','Alameda','Rodovia','Estrada','Beco','Largo','Viela','Vila','Conjunto','Quadra','Loteamento','Distrito','Sítio','Fazenda','Chácara','Comunidade','Povoado'];
+const UFS = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
+const telsExtra = c => Array.isArray(c?.telefones_extra) ? c.telefones_extra.filter(t=>t&&t.tel) : (c?.telefone2?[{tel:c.telefone2,desc:''}]:[]);
+const montarEndereco = c => { const l=[c.tipo_logradouro,c.logradouro].filter(Boolean).join(' '); if(!l) return '';
+  return [l, c.numero||'s/n', c.complemento, c.bairro?'bairro '+c.bairro:'', [c.cidade,c.uf].filter(Boolean).join('/'), c.cep?'CEP '+fcep(c.cep):''].filter(Boolean).join(', '); };
+const ativoCli = r => r.ativo!==false;
+const CF0 = () => ({busca:'', ativo:'1', cidade:'', notas:'', cad:'', aniv:'', ordem:'nome'});
+const CF = CF0();
 async function vResp(v){
-  S.resp=await api.responsaveis();
-  const q=S.busca.toLowerCase(), qd=dig(q);
-  const lista=S.resp.filter(r=>!q||r.nome.toLowerCase().includes(q)||(qd&&(r.cpf.includes(qd)||dig(r.telefone).includes(qd)))||(r.cidade||'').toLowerCase().includes(q)||r.pacientes.some(p=>p.nome.toLowerCase().includes(q)));
-  const nPac=S.resp.reduce((s,r)=>s+r.pacientes.length,0);
-  v.innerHTML=`<div class="barra"><input class="busca" id="bResp" placeholder="Buscar por nome, CPF, telefone, cidade ou paciente" value="${esc(S.busca)}"><button class="btn pri" onclick="editarResponsavel()">+ Novo cliente</button></div>
-  <p class="muted" style="margin:-6px 0 12px;font-size:13px">${S.resp.length} responsáve${S.resp.length===1?'l':'is'} · ${nPac} paciente${nPac===1?'':'s'}</p>
-  <div class="card">${!lista.length?'<div class="vazio">Nenhum cadastro encontrado.</div>':`<div class="rolar"><table class="tabela"><thead><tr><th>Responsável</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Pacientes</th><th></th></tr></thead><tbody>
-  ${lista.map(r=>`<tr><td><b>${esc(r.nome)}</b>${r.email?'<div class="muted" style="font-size:12px">'+esc(r.email)+'</div>':''}</td><td class="num">${fcpf(r.cpf)}</td>
-  <td class="num">${r.telefone?(wa(r.telefone)?`<a href="${wa(r.telefone)}" target="_blank" rel="noopener" title="Abrir no WhatsApp">${ffone(r.telefone)}</a>`:ffone(r.telefone)):'<span class="muted">-</span>'}</td>
-  <td>${r.cidade?esc(r.cidade)+(r.uf?'/'+esc(r.uf):''):'<span class="muted">-</span>'}</td>
-  <td><div class="chips">${r.pacientes.map(p=>`<span class="chip">${esc(p.nome)}${p.data_nascimento?' · '+idade(p.data_nascimento):''}</span>`).join('')||'<span class="muted">-</span>'}</div></td>
-  <td class="acoes"><button class="btn sm" onclick="editarResponsavel('${r.id}')">Abrir</button> <button class="btn sm peach" onclick="emitirNota('${r.id}')">Emitir nota</button></td></tr>`).join('')}</tbody></table></div>`}</div>`;
-  const b=$('#bResp'); b.oninput=()=>{ S.busca=b.value; clearTimeout(b._t); b._t=setTimeout(()=>{ const p=b.selectionStart; vResp(v).then(()=>{ const nb=$('#bResp'); nb.focus(); nb.setSelectionRange(p,p); }); },250); };
+  const [resp,notas]=await Promise.all([api.responsaveis(),api.notasResumo().catch(()=>[])]); S.resp=resp;
+  const nN={}; notas.filter(ativa).forEach(n=>{ nN[n.responsavel_id]=(nN[n.responsavel_id]||0)+1; });
+  const cidades=[...new Set(resp.map(r=>r.cidade).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const sel=(id,opts,val)=>`<select id="${id}" class="filtro">${opts.map(([k,t])=>`<option value="${esc(k)}" ${String(val)===String(k)?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+  v.innerHTML=`<div class="barra"><input class="busca" id="cfB" placeholder="Buscar por nome, apelido, CPF, telefone, e-mail, cidade ou paciente" value="${esc(CF.busca)}">
+    <span class="muted" id="cfN"></span><button class="btn" onclick="exportarClientes('csv')">Exportar planilha</button><button class="btn" onclick="exportarClientes('pdf')">PDF / imprimir</button><button class="btn pri" onclick="editarResponsavel()">+ Novo cliente</button></div>
+  <div class="card no-print" style="padding:12px 14px"><div class="barra" style="margin:0">
+    ${sel('cfA',[['1','Ativos'],['0','Inativos'],['','Ativos e inativos']],CF.ativo)}
+    ${sel('cfCid',[['','Todas as cidades']].concat(cidades.map(c=>[c,c])),CF.cidade)}
+    ${sel('cfNt',[['','Com ou sem notas'],['com','Com notas emitidas'],['sem','Sem notas']],CF.notas)}
+    ${sel('cfC',[['','Cadastrados em qualquer data'],['30','Nos últimos 30 dias'],['90','Nos últimos 90 dias'],['365','No último ano']],CF.cad)}
+    ${sel('cfAn',[['','Aniversários: todos'],['mes','Pacientes aniversariantes do mês'],['prox','Pacientes com aniversário nos próximos 15 dias'],['resp','Responsáveis aniversariantes do mês']],CF.aniv)}
+    <span class="muted">Ordenar</span>${sel('cfO',[['nome','Nome (A-Z)'],['recentes','Cadastro mais recente'],['notas','Mais notas']],CF.ordem)}
+    <button class="btn" id="cfLimpa">Limpar filtros</button></div></div>
+  <div class="card" style="padding:0"><div class="rolar"><table class="tabela"><thead><tr><th>Cliente</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Pacientes</th><th class="dir">Notas</th></tr></thead><tbody id="cfBody"></tbody></table></div></div>`;
+  const md=s=>s?s.slice(5,10):'', h=hoje();
+  const pintar=()=>{
+    const b=CF.busca.toLowerCase().trim(), bd=dig(b);
+    let C=resp.filter(r=>CF.ativo===''||String(ativoCli(r)?1:0)===CF.ativo);
+    if(CF.cidade) C=C.filter(r=>r.cidade===CF.cidade);
+    if(CF.notas==='com') C=C.filter(r=>nN[r.id]); else if(CF.notas==='sem') C=C.filter(r=>!nN[r.id]);
+    if(CF.cad){ const lim=new Date(Date.now()-Number(CF.cad)*864e5).toISOString().slice(0,10); C=C.filter(r=>(r.criado_em||'').slice(0,10)>=lim); }
+    if(CF.aniv==='mes') C=C.filter(r=>r.pacientes.some(p=>p.data_nascimento&&p.data_nascimento.slice(5,7)===h.slice(5,7)));
+    else if(CF.aniv==='prox'){ const dias=[...Array(16)].map((_,i)=>new Date(Date.now()+i*864e5).toISOString().slice(5,10)); C=C.filter(r=>r.pacientes.some(p=>dias.includes(md(p.data_nascimento)))); }
+    else if(CF.aniv==='resp') C=C.filter(r=>r.data_nascimento&&r.data_nascimento.slice(5,7)===h.slice(5,7));
+    if(b) C=C.filter(r=>[r.nome,r.apelido,r.email,r.email2,r.cidade,r.bairro,...r.pacientes.map(p=>p.nome)].join(' ').toLowerCase().includes(b)||(bd&&(r.cpf.includes(bd)||[r.telefone,...telsExtra(r).map(t=>t.tel)].map(dig).join(' ').includes(bd))));
+    C.sort(CF.ordem==='recentes'?(a,b)=>(b.criado_em||'').localeCompare(a.criado_em||''):CF.ordem==='notas'?(a,b)=>(nN[b.id]||0)-(nN[a.id]||0):(a,b)=>a.nome.localeCompare(b.nome));
+    window._cli=C; window._cliN=nN;
+    $('#cfN').textContent=C.length+' cliente(s)';
+    $('#cfBody').innerHTML=C.map(r=>`<tr style="cursor:pointer" onclick="abrirCliente('${r.id}')"><td><b>${esc(r.nome)}</b>${r.apelido?' <span class="muted">('+esc(r.apelido)+')</span>':''}${ativoCli(r)?'':' <span class="pill neu">inativo</span>'}</td>
+      <td class="num">${fcpf(r.cpf)}</td>
+      <td>${r.telefone?'<b>'+ffone(r.telefone)+'</b>':''}${telsExtra(r).length?` <span class="muted" title="${esc(telsExtra(r).map(t=>ffone(t.tel)+(t.desc?' ('+t.desc+')':'')).join(', '))}">+${telsExtra(r).length}</span>`:''}${r.email?'<br><span class="muted" style="font-size:12px">'+esc(r.email)+'</span>':''}</td>
+      <td>${esc(r.cidade||'')}${r.uf?'/'+esc(r.uf):''}</td>
+      <td><div class="chips">${r.pacientes.map(p=>`<span class="chip">${esc(p.nome)}${p.data_nascimento?' · '+idade(p.data_nascimento):''}</span>`).join('')||'<span class="muted">-</span>'}</div></td>
+      <td class="dir num">${nN[r.id]||''}</td></tr>`).join('')||'<tr><td colspan="6" class="vazio">Nenhum cliente com esses filtros.</td></tr>';
+  };
+  const liga={cfA:'ativo',cfCid:'cidade',cfNt:'notas',cfC:'cad',cfAn:'aniv',cfO:'ordem'};
+  Object.entries(liga).forEach(([id,k])=>{ $('#'+id).onchange=()=>{ CF[k]=$('#'+id).value; pintar(); }; });
+  $('#cfLimpa').onclick=()=>{ Object.assign(CF,CF0(),{busca:CF.busca}); vResp(v); };
+  $('#cfB').oninput=()=>{ CF.busca=$('#cfB').value; pintar(); };
+  pintar(); $('#cfB').focus();
+}
+// exportação da lista de clientes: escolhe as colunas, baixa planilha ou imprime
+function colunasCliente(){ const nN=window._cliN||{};
+  return [['nome','Nome',r=>r.nome],['apelido','Apelido',r=>r.apelido||''],['cpf','CPF',r=>fcpf(r.cpf)],['nasc','Nascimento',r=>fdata(r.data_nascimento)],['rg','RG',r=>[r.rg,r.orgao_rg].filter(Boolean).join(' ')],
+    ['ec','Estado civil',r=>r.estado_civil||''],['prof','Profissão',r=>r.profissao||''],['tel','Telefones',r=>[ffone(r.telefone||''),...telsExtra(r).map(t=>ffone(t.tel)+(t.desc?' ('+t.desc+')':''))].filter(Boolean).join(', ')],
+    ['email','E-mail',r=>[r.email,r.email2].filter(Boolean).join(', ')],['end','Endereço',r=>montarEndereco(r)||r.endereco||''],['cid','Cidade/UF',r=>[r.cidade,r.uf].filter(Boolean).join('/')],
+    ['pacs','Pacientes',r=>r.pacientes.map(p=>p.nome+(p.data_nascimento?' ('+fdata(p.data_nascimento)+')':'')).join('; ')],['notas','Notas emitidas',r=>nN[r.id]||0],
+    ['origem','Como chegou',r=>[r.origem,r.indicado_por].filter(Boolean).join(': ')],['sit','Situação',r=>ativoCli(r)?'Ativo':'Inativo'],['cad','Cadastrado em',r=>fdata((r.criado_em||'').slice(0,10))],['obs','Observações',r=>r.observacoes||'']]; }
+const PRESETS_CLI=[['contato','Contatos',['nome','tel','email','cid']],['cadastro','Dados cadastrais',['nome','cpf','nasc','rg','end']],['pacientes','Pacientes',['nome','tel','pacs']],['notas','Notas',['nome','cpf','notas']]];
+window.exportarClientes=(modo)=>{ const itens=window._cli||[]; if(!itens.length){ toast('Nenhum cliente na lista.'); return; }
+  const cols=colunasCliente(); let selc=(()=>{ try{ return (localStorage.getItem('cons_cli_cols')||'nome,cpf,tel,cid,pacs').split(','); }catch(e){ return ['nome','cpf','tel','cid','pacs']; } })();
+  abrirModal(`<h3>${modo==='pdf'?'Imprimir / PDF':'Exportar planilha'} · ${itens.length} cliente(s)</h3>
+  <div class="barra" style="margin-bottom:8px"><span class="muted">Modelos:</span>${PRESETS_CLI.map(([k,t])=>`<button class="btn sm" type="button" data-cp="${k}">${t}</button>`).join('')}<button class="btn sm" type="button" data-cp="*">Todas</button></div>
+  <div id="cpBox" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px">${cols.map(([k,t])=>`<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" value="${k}" ${selc.includes(k)?'checked':''}> ${esc(t)}</label>`).join('')}</div>
+  <div class="err" id="cpErr"></div><div class="modal-actions"><button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="cpOk">${modo==='pdf'?'Gerar PDF / imprimir':'Baixar planilha'}</button></div>`,'640px');
+  document.querySelectorAll('[data-cp]').forEach(b=>b.onclick=()=>{ const p=b.dataset.cp==='*'?null:PRESETS_CLI.find(x=>x[0]===b.dataset.cp)[2]; document.querySelectorAll('#cpBox input').forEach(i=>i.checked=!p||p.includes(i.value)); });
+  $('#cpOk').onclick=()=>{ const ks=[...document.querySelectorAll('#cpBox input:checked')].map(i=>i.value); if(!ks.length){ $('#cpErr').textContent='Escolha ao menos uma coluna.'; return; }
+    try{ localStorage.setItem('cons_cli_cols',ks.join(',')); }catch(e){}
+    const usa=cols.filter(c=>ks.includes(c[0])); fecharModal();
+    if(modo!=='pdf'){ const c=x=>'"'+String(x??'').replace(/"/g,'""')+'"';
+      const linhas=[usa.map(u=>c(u[1])).join(';')].concat(itens.map(r=>usa.map(u=>c(u[2](r))).join(';')));
+      const blob=new Blob(['\ufeff'+linhas.join('\r\n')],{type:'text/csv;charset=utf-8'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=`Clientes ${hoje()}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); return; }
+    const html=`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Clientes ${hoje()}</title><style>@page{size:A4 ${usa.length>5?'landscape':'portrait'};margin:12mm}body{font-family:system-ui,sans-serif;font-size:${usa.length>6?'9':'10.5'}pt;color:#1d2233}h1{font-size:14pt;color:#2E3F75;margin:0 0 2px}.sub{font-size:8.5pt;color:#666;margin-bottom:10px}table{width:100%;border-collapse:collapse}th{background:#eaedf8;color:#2E3F75;text-align:left;font-size:8pt;text-transform:uppercase;padding:5px 6px}td{padding:4px 6px;border-bottom:1px solid #e2e5ee;vertical-align:top}td:first-child{font-weight:600}footer{margin-top:8px;font-size:8pt;color:#888}</style></head><body>
+      <h1>Clientes · Dra. Dalila Soares · Pediatria</h1><div class="sub">${itens.length} cliente(s) · gerado em ${new Date().toLocaleString('pt-BR')}</div>
+      <table><thead><tr>${usa.map(u=>`<th>${esc(u[1])}</th>`).join('')}</tr></thead><tbody>${itens.map(r=>`<tr>${usa.map(u=>`<td>${esc(String(u[2](r)??''))}</td>`).join('')}</tr>`).join('')}</tbody></table>
+      <footer>Documento de uso interno com dados pessoais (LGPD).</footer></body></html>`;
+    const fr=document.createElement('iframe'); fr.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(fr);
+    fr.contentDocument.open(); fr.contentDocument.write(html); fr.contentDocument.close(); setTimeout(()=>{ fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(()=>fr.remove(),60000); },200); };
+};
+/* ficha do cliente */
+window.abrirCliente=id=>{ S.cliAtual=id; S.view='cliente'; montarNav(); render(); window.scrollTo(0,0); };
+async function vCliente(v){
+  const [resp,ns,ls]=await Promise.all([api.responsaveis(),api.notasDoResponsavel(S.cliAtual),api.lancamentosDoResponsavel(S.cliAtual).catch(()=>[])]); S.resp=resp;
+  const r=resp.find(x=>x.id===S.cliAtual); if(!r){ ir('responsaveis'); return; }
+  $('#title').textContent='Cliente';
+  const campo=(rot,val)=>val?`<div class="campo"><span>${rot}</span><div>${val}</div></div>`:'';
+  const valid=ns.filter(n=>ativa(n)&&n.ambiente==='producao'), soma=a=>a.reduce((s,x)=>s+Number(x.valor),0);
+  v.innerHTML=`<div class="barra"><button class="btn" onclick="ir('responsaveis')">‹ Clientes</button><span style="flex:1"></span>
+    <button class="btn" onclick="editarResponsavel('${r.id}')">Editar cadastro</button><button class="btn" onclick="editarLancamento(null,'entrada','${r.id}')">Lançar recebimento</button><button class="btn peach" onclick="emitirNota('${r.id}')">Emitir nota</button></div>
+  <div class="duas">
+    <div class="card"><div style="font-size:21px;font-weight:600;color:var(--side);line-height:1.25;margin-bottom:12px">${esc(r.nome)}${r.apelido?` <span class="muted" style="font-size:15px;font-weight:400">(${esc(r.apelido)})</span>`:''}${ativoCli(r)?'':' <span class="pill neu">inativo</span>'}</div>
+      <h3>Cadastro</h3>
+      ${campo('CPF',fcpf(r.cpf)+(r.nome_receita?' <span class="pill ok" title="Nome conferido na Receita Federal">Receita</span>':''))}${campo('Nascimento',r.data_nascimento?fdata(r.data_nascimento)+' · '+idade(r.data_nascimento):'')}
+      ${campo('RG',esc([r.rg,r.orgao_rg].filter(Boolean).join(' · ')))}${campo('Estado civil',esc(r.estado_civil||''))}${campo('Profissão',esc(r.profissao||''))}
+      ${campo(telsExtra(r).length?'Telefones':'Telefone',[r.telefone?`<b>${ffone(r.telefone)}</b>${wa(r.telefone)?` <a href="${wa(r.telefone)}" target="_blank" rel="noopener">WhatsApp</a>`:''}`:'',...telsExtra(r).map(t=>esc(ffone(t.tel))+(t.desc?' <span class="muted">('+esc(t.desc)+')</span>':''))].filter(Boolean).join('<br>'))}
+      ${campo('E-mail',esc(r.email||''))}${campo('E-mail secundário',esc(r.email2||''))}${campo('Endereço',esc(montarEndereco(r)||r.endereco||''))}
+      ${campo('Como chegou',esc([r.origem,r.indicado_por].filter(Boolean).join(': ')))}${campo('Observações',esc(r.observacoes||''))}${campo('Cadastrado em',fdata((r.criado_em||'').slice(0,10)))}</div>
+    <div>
+      <div class="card"><h3>Pacientes (${r.pacientes.length})</h3>${r.pacientes.map(p=>`<div class="item-lista"><div style="flex:1"><b>${esc(p.nome)}</b>${p.sexo?' <span class="muted">'+(p.sexo==='F'?'♀':'♂')+'</span>':''}<div class="muted" style="font-size:12.5px">${[p.data_nascimento?fdata(p.data_nascimento)+' · '+idade(p.data_nascimento):'',p.parentesco,p.plano?'plano: '+p.plano:'',p.cpf?'CPF '+fcpf(p.cpf):''].filter(Boolean).map(esc).join(' · ')}</div>${p.observacoes?'<div class="muted" style="font-size:12.5px">'+esc(p.observacoes)+'</div>':''}</div></div>`).join('')||'<div class="vazio" style="padding:14px">Nenhum paciente cadastrado.</div>'}</div>
+      <div class="card"><h3>Financeiro do cliente</h3><div class="kpis kpis3" style="margin:0">
+        <div class="kpi"><div class="r">Recebido</div><div class="v num" style="font-size:19px;color:var(--ok)">${brl(soma(ls.filter(l=>l.tipo==='entrada'&&l.situacao==='pago')))}</div></div>
+        <div class="kpi"><div class="r">A receber</div><div class="v num" style="font-size:19px">${brl(soma(ls.filter(l=>l.tipo==='entrada'&&l.situacao==='pendente')))}</div></div>
+        <div class="kpi"><div class="r">Notas válidas</div><div class="v num" style="font-size:19px">${valid.length} · ${brl(soma(valid))}</div></div></div></div>
+      <div class="card"><h3>Notas fiscais</h3>${ns.map(n=>`<div class="item-lista"><div style="flex:1">${n.numero?'<b>NFS-e '+esc(n.numero)+'</b>':'<span class="muted">DPS '+n.ndps+'</span>'}${tagTeste(n)} · ${fdata(n.competencia)}${n.paciente_nome?' · '+esc(n.paciente_nome):''}</div><span class="num">${brl(n.valor)}</span> ${statusPill(n)}</div>`).join('')||'<div class="vazio" style="padding:14px">Nenhuma nota.</div>'}</div>
+    </div></div>`;
 }
 const optsDe=(lista,atual,vazio)=>(vazio!=null?`<option value="">${vazio}</option>`:'')+lista.map(o=>`<option ${o===atual?'selected':''}>${esc(o)}</option>`).join('')+(atual&&!lista.includes(atual)?`<option selected>${esc(atual)}</option>`:'');
 window.editarResponsavel=async(id,voltarParaEmissao)=>{
   if(!S.resp.length) S.resp=await api.responsaveis();
-  const r=S.resp.find(x=>x.id===id)||{pacientes:[]};
+  const r=S.resp.find(x=>x.id===id)||{pacientes:[],ativo:true};
   let pacs=r.pacientes.map(p=>({...p}));
   let nomeReceita=!!r.nome_receita;
-  abrirModal(`<h3>${id?'Cliente':'Novo cliente'}</h3>
+  abrirModal(`<h3>${id?'Editar cliente':'Novo cliente'}</h3>
   <div class="secao">Responsável (quem paga e recebe a nota)</div>
-  <div class="fgrid">
-    <label class="f"><span>CPF</span><input id="rCpf" inputmode="numeric" autocomplete="off" value="${fcpf(r.cpf||'')}"></label>
-    <label class="f"><span>Data de nascimento</span><input id="rNasc" type="date" value="${r.data_nascimento||''}"></label>
-    <label class="f s2"><span>Nome completo <span id="rNomeInfo" class="muted"></span></span><input id="rNome" value="${esc(r.nome||'')}"></label>
-  </div>
-  <div class="err" id="rCpfMsg" style="margin-top:-6px"></div>
-  <div class="secao">Contato</div>
-  <div class="fgrid">
-    <label class="f"><span>Celular / WhatsApp</span><input id="rFone" inputmode="tel" value="${ffone(r.telefone||'')}"></label>
-    <label class="f"><span>Outro telefone</span><input id="rFone2" inputmode="tel" value="${ffone(r.telefone2||'')}"></label>
-    <label class="f s2"><span>E-mail</span><input id="rEmail" type="email" value="${esc(r.email||'')}"></label>
-  </div>
-  <div class="secao">Endereço</div>
   <div class="fgrid g3">
-    <label class="f"><span>CEP <span id="rCepInfo" class="muted"></span></span><input id="rCep" inputmode="numeric" value="${fcep(r.cep||'')}"></label>
-    <label class="f s2"><span>Rua / avenida</span><input id="rLog" value="${esc(r.logradouro||'')}"></label>
-    <label class="f"><span>Número</span><input id="rNum" value="${esc(r.numero||'')}"></label>
-    <label class="f"><span>Complemento</span><input id="rCompl" value="${esc(r.complemento||'')}"></label>
+    <label class="f"><span>CPF</span><input id="rCpf" inputmode="numeric" autocomplete="off" value="${fcpf(r.cpf||'')}"></label>
+    <div class="s3" id="rCpfMsg" style="align-self:end;margin-bottom:14px;font-size:13px"></div>
+    <label class="f s3"><span>Nome completo <span id="rNomeInfo" class="muted"></span></span><input id="rNome" value="${esc(r.nome||'')}" style="font-weight:600;font-size:15px"></label>
+    <label class="f"><span>Gênero</span><select id="rGen"><option value="">-</option><option value="F" ${r.genero==='F'?'selected':''}>Feminino</option><option value="M" ${r.genero==='M'?'selected':''}>Masculino</option></select></label>
+    <label class="f"><span>Apelido / como é conhecido</span><input id="rApel" value="${esc(r.apelido||'')}"></label>
+    <label class="f"><span>Nascimento</span><input id="rNasc" type="date" value="${r.data_nascimento||''}"></label>
+    <label class="f"><span>RG</span><input id="rRg" value="${esc(r.rg||'')}"></label>
+    <label class="f"><span>Órgão expedidor</span><input id="rOrg" value="${esc(r.orgao_rg||'')}" placeholder="PCMG"></label>
+    <label class="f"><span>Estado civil</span><select id="rEc">${optsDe(ESTADOS_CIVIS,r.estado_civil,'-')}</select></label>
+    <label class="f s2"><span>Profissão</span><input id="rProf" value="${esc(r.profissao||'')}"></label>
+  </div>
+  <div class="secao">Contato</div>
+  <div class="fgrid g3">
+    <label class="f"><span>Celular / WhatsApp</span><input id="rFone" inputmode="tel" value="${ffone(r.telefone||'')}" style="font-weight:600"></label>
+    <label class="f s2"><span>E-mail</span><input id="rEmail" type="email" value="${esc(r.email||'')}"></label>
+    <label style="display:flex;gap:8px;align-items:center;align-self:end;margin-bottom:14px"><input type="checkbox" id="rAtivo" ${ativoCli(r)?'checked':''}> Cliente ativo</label>
+    <div class="s4" style="margin:-4px 0 12px"><div id="rTels" style="display:grid;gap:6px"></div><button type="button" class="btn sm" id="rTelMais" style="margin-top:6px">+ outro telefone</button></div>
+    <label class="f"></label><label class="f s2"><span>E-mail secundário</span><input id="rEmail2" type="email" value="${esc(r.email2||'')}"></label>
+  </div>
+  <div class="secao">Endereço <span id="rCepInfo" class="muted" style="text-transform:none;letter-spacing:0;font-weight:400;margin-left:6px">Digite o CEP para preencher o endereço.</span></div>
+  <div class="fgrid g3">
+    <label class="f"><span>CEP</span><input id="rCep" inputmode="numeric" value="${fcep(r.cep||'')}" placeholder="00000-000"></label>
+    <label class="f"><span>Tipo de logradouro</span><select id="rTipoLog">${optsDe(TIPOS_LOG,r.tipo_logradouro,'-')}</select></label>
+    <label class="f s2"><span>Logradouro</span><input id="rLog" value="${esc(r.logradouro||'')}"></label>
+    <label class="f"><span>Número</span><input id="rNum" value="${esc(r.numero||'')}" placeholder="s/n se não houver"></label>
+    <label class="f"><span>Complemento</span><input id="rCompl" value="${esc(r.complemento||'')}" placeholder="Apto, casa..."></label>
     <label class="f"><span>Bairro</span><input id="rBairro" value="${esc(r.bairro||'')}"></label>
     <label class="f"><span>Cidade</span><input id="rCidade" value="${esc(r.cidade||'')}"></label>
-    <label class="f"><span>UF</span><input id="rUf" maxlength="2" value="${esc(r.uf||'')}"></label>
+    <label class="f"><span>UF</span><select id="rUf">${optsDe(UFS,r.uf,'-')}</select></label>
+    <div class="s3 muted" id="rEndPrev" style="font-size:12.5px;align-self:end;margin-bottom:14px"></div>
   </div>
-  <div class="secao">Outras informações</div>
-  <div class="fgrid">
-    <label class="f"><span>Como conheceu o consultório</span><select id="rOrigem">${optsDe(ORIGENS,r.origem,'Não informado')}</select></label>
-    <label class="f s2"><span>Observações <span class="muted">(administrativas; não registre dados clínicos)</span></span><textarea id="rObs" rows="2">${esc(r.observacoes||'')}</textarea></label>
+  <div class="secao">Atendimento</div>
+  <div class="fgrid g3">
+    <label class="f"><span>Como chegou ao consultório</span><select id="rOrigem">${optsDe(ORIGENS,r.origem,'-')}</select></label>
+    <label class="f"><span>Indicado por / detalhe</span><input id="rIndic" value="${esc(r.indicado_por||'')}"></label>
+    <label class="f s4"><span>Observações <span class="muted">(administrativas; não registre dados clínicos)</span></span><textarea id="rObs" rows="2">${esc(r.observacoes||'')}</textarea></label>
   </div>
   <div class="secao">Pacientes</div>
   <div id="rPacs"></div>
   <button class="btn sm" id="rAddPac" type="button">+ Adicionar paciente</button>
-  ${id?'<div class="secao">Histórico de notas</div><div id="rHist" class="muted" style="font-size:13px">Carregando...</div>':''}
   <div class="err" id="rErr"></div>
-  <div class="modal-actions">${id?'<button class="btn danger" id="rDel" style="margin-right:auto">Excluir</button>':''}<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="rOk">Salvar</button></div>`,'760px');
+  <div class="modal-actions">${id?'<button class="btn danger" id="rDel" style="margin-right:auto">Excluir</button>':''}<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="rOk">Salvar</button></div>`,'860px');
   const desenhaPacs=()=>{ $('#rPacs').innerHTML=pacs.map((p,i)=>`<div class="pac-card">
       <div class="fgrid g3">
         <label class="f s2"><span>Nome da criança</span><input data-i="${i}" data-k="nome" value="${esc(p.nome||'')}"></label>
@@ -499,48 +605,64 @@ window.editarResponsavel=async(id,voltarParaEmissao)=>{
     $('#rPacs').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ pacs.splice(Number(b.dataset.del),1); desenhaPacs(); }); };
   desenhaPacs();
   $('#rAddPac').onclick=()=>{ pacs.push({nome:'',data_nascimento:'',parentesco:'Filho(a)'}); desenhaPacs(); const c=$('#rPacs').lastElementChild; c.scrollIntoView({block:'nearest'}); c.querySelector('input').focus(); };
-  if(id) api.notasDoResponsavel(id).then(ns=>{ const ok=ns.filter(n=>ativa(n)&&n.ambiente==='producao'); const t=ok.reduce((s,n)=>s+Number(n.valor),0);
-    $('#rHist') && ($('#rHist').innerHTML=!ns.length?'Nenhuma nota emitida ainda.':`${ok.length} nota${ok.length===1?'':'s'} válida${ok.length===1?'':'s'} · ${brl(t)}<div style="margin-top:6px">${ns.slice(0,6).map(n=>`<div>${n.numero?'NFS-e '+esc(n.numero):'DPS '+n.ndps} · ${fdata(n.competencia)} · ${brl(n.valor)}${n.paciente_nome?' · '+esc(n.paciente_nome):''} ${statusPill(n)}${tagTeste(n)}</div>`).join('')}</div>`); }).catch(()=>{ $('#rHist') && ($('#rHist').textContent=''); });
-  // CPF: valida, avisa duplicidade e busca o nome no Emissor Nacional
+  // outros telefones, com descrição (recado, trabalho, avó...)
+  const addTel=(t={})=>{ const d=document.createElement('div'); d.className='rTelX'; d.style.cssText='display:flex;gap:8px';
+    d.innerHTML=`<input class="rTelN filtro" placeholder="Outro telefone" value="${esc(ffone(t.tel||''))}" style="width:190px"><input class="rTelD filtro" placeholder="Descrição (ex.: pai, recado, trabalho)" value="${esc(t.desc||'')}" style="flex:1;max-width:380px"><button type="button" class="btn sm" title="Remover">✕</button>`;
+    d.querySelector('.rTelN').onblur=e=>{ e.target.value=ffone(e.target.value); }; d.querySelector('button').onclick=()=>d.remove(); $('#rTels').appendChild(d); return d; };
+  telsExtra(r).forEach(addTel);
+  $('#rTelMais').onclick=()=>addTel().querySelector('.rTelN').focus();
+  // endereço: CEP preenche (ViaCEP) e mostra como fica
+  let codIbge=r.cod_ibge||null;
+  const lerEnd=()=>({cep:dig($('#rCep').value),tipo_logradouro:$('#rTipoLog').value,logradouro:$('#rLog').value.trim(),numero:$('#rNum').value.trim(),complemento:$('#rCompl').value.trim(),bairro:$('#rBairro').value.trim(),cidade:$('#rCidade').value.trim(),uf:$('#rUf').value});
+  const prev=()=>{ $('#rEndPrev').textContent='Endereço completo: '+(montarEndereco(lerEnd())||'-'); };
+  ['rTipoLog','rLog','rNum','rCompl','rBairro','rCidade','rUf','rCep'].forEach(i=>{ $('#'+i).addEventListener('input',prev); $('#'+i).addEventListener('change',prev); });
+  const buscaCep=async()=>{ const c=dig($('#rCep').value); if(c.length!==8) return; $('#rCep').value=fcep(c); $('#rCepInfo').textContent='Buscando CEP...';
+    try{ const x=await (await fetch('https://viacep.com.br/ws/'+c+'/json/')).json(); if(x.erro){ $('#rCepInfo').textContent='CEP não encontrado. Preencha à mão.'; return; }
+      let log=x.logradouro||'', tipo=''; const m=TIPOS_LOG.find(t=>log.toLowerCase().startsWith(t.toLowerCase()+' ')); if(m){ tipo=m; log=log.slice(m.length+1); }
+      if(tipo) $('#rTipoLog').value=tipo; if(log) $('#rLog').value=log; if(x.bairro) $('#rBairro').value=x.bairro; if(x.localidade) $('#rCidade').value=x.localidade; if(x.uf) $('#rUf').value=x.uf; codIbge=x.ibge||null;
+      $('#rCepInfo').textContent=log?'Endereço preenchido. Informe o número.':'CEP geral da cidade: informe logradouro e bairro.'; prev(); $(log?'#rNum':'#rLog').focus(); }
+    catch(e){ $('#rCepInfo').textContent='Não foi possível consultar o CEP. Preencha à mão.'; } };
+  $('#rCep').addEventListener('input',()=>{ if(dig($('#rCep').value).length===8) buscaCep(); });
+  prev();
+  // CPF primeiro: confere os dígitos, avisa duplicidade e busca o nome na Receita (Emissor Nacional)
   let ultimaBusca='';
   const info=t=>{ $('#rNomeInfo').innerHTML=t||''; };
   if(nomeReceita) info('· <span class="ok-msg">conforme a Receita Federal</span>');
-  const checaCpf=()=>{ const d=dig($('#rCpf').value), m=$('#rCpfMsg'); m.innerHTML=''; if(!d) return true;
-    if(d.length===11) $('#rCpf').value=fcpf(d);
-    if(!cpfValido(d)){ m.textContent='CPF inválido. Confira os números.'; return false; }
-    const dup=S.resp.find(x=>x.cpf===d&&x.id!==id); if(dup){ m.innerHTML=`Este CPF já está cadastrado para <b>${esc(dup.nome)}</b>. <a href="#" id="rAbrirDup">Abrir o cadastro</a>`; $('#rAbrirDup').onclick=e=>{e.preventDefault();editarResponsavel(dup.id);}; return false; }
-    return true; };
-  const buscarNome=async()=>{ const d=dig($('#rCpf').value); if(d.length!==11||d===ultimaBusca||!checaCpf()) return; ultimaBusca=d;
-    info('· <span class="prog-ins"><span class="spin"></span>buscando na Receita...</span>');
+  const msg=h=>{ $('#rCpfMsg').innerHTML=h||''; };
+  const checaCpf=final=>{ const d=dig($('#rCpf').value);
+    if(!d){ msg('<span class="muted">Comece pelo CPF: o sistema confere o número, avisa se já está cadastrado e traz o nome da Receita.</span>'); return !final; }
+    if(d.length!==11){ if(final) msg('<span style="color:var(--bad)">CPF incompleto: são 11 dígitos.</span>'); else msg(''); return false; }
+    $('#rCpf').value=fcpf(d);
+    if(!cpfValido(d)){ msg('<span style="color:var(--bad)">✕ CPF inválido: os dígitos não conferem.</span>'); return false; }
+    const dup=S.resp.find(x=>x.cpf===d&&x.id!==id); if(dup){ msg(`<span style="color:var(--bad)">⚠ Este CPF já está cadastrado para <b>${esc(dup.nome)}</b>.</span> <button type="button" class="btn sm" id="rAbrirDup">Abrir esse cadastro</button>`); $('#rAbrirDup').onclick=()=>{ fecharModal(); abrirCliente(dup.id); }; return false; }
+    if(!/buscando|Receita/.test($('#rCpfMsg').textContent)) msg('<span style="color:var(--ok)">✓ CPF válido</span>'); return true; };
+  const buscarNome=async()=>{ const d=dig($('#rCpf').value); if(d.length!==11||d===ultimaBusca||!checaCpf(true)) return; ultimaBusca=d;
+    msg('<span style="color:var(--ok)">✓ CPF válido</span> <span class="prog-ins muted"><span class="spin"></span>buscando o nome na Receita...</span>');
     try{ const res=await api.funcao({acao:'consultar_cpf',cpf:d}); if(dig($('#rCpf').value)!==d) return;
-      $('#rNome').value=res.nome; nomeReceita=true; info('· <span class="ok-msg">conforme a Receita Federal</span>'); }
-    catch(e){ if(dig($('#rCpf').value)!==d) return; info(''); $('#rCpfMsg').innerHTML=`<span style="color:var(--warn)">${esc(e.message)}</span>`; if(!$('#rNome').value) $('#rNome').focus(); } };
-  $('#rCpf').oninput=()=>{ const d=dig($('#rCpf').value); if(d.length===11) buscarNome(); else { $('#rCpfMsg').innerHTML=''; } };
-  $('#rCpf').onblur=checaCpf;
+      $('#rNome').value=res.nome; nomeReceita=true; info('· <span class="ok-msg">conforme a Receita Federal</span>'); msg('<span style="color:var(--ok)">✓ CPF válido · nome trazido da Receita Federal</span>'); }
+    catch(e){ if(dig($('#rCpf').value)!==d) return; info(''); msg(`<span style="color:var(--ok)">✓ CPF válido</span> <span style="color:var(--warn)">${esc(e.message)}</span>`); if(!$('#rNome').value) $('#rNome').focus(); } };
+  $('#rCpf').oninput=()=>{ const d=dig($('#rCpf').value); if(d.length===11) buscarNome(); else checaCpf(false); };
+  $('#rCpf').onblur=()=>checaCpf(true);
+  checaCpf(false);
   $('#rNome').oninput=()=>{ if(nomeReceita){ nomeReceita=false; info(''); } };
-  for(const f of ['#rFone','#rFone2']) $(f).onblur=()=>{ $(f).value=ffone($(f).value); };
-  // CEP: completa o endereço (ViaCEP)
-  let codIbge=r.cod_ibge||null;
-  $('#rCep').oninput=async()=>{ const c=dig($('#rCep').value); if(c.length!==8) return; $('#rCep').value=fcep(c); $('#rCepInfo').innerHTML='· buscando...';
-    try{ const x=await (await fetch('https://viacep.com.br/ws/'+c+'/json/')).json(); if(x.erro) throw 0;
-      $('#rLog').value=x.logradouro||$('#rLog').value; $('#rBairro').value=x.bairro||$('#rBairro').value; $('#rCidade').value=x.localidade||''; $('#rUf').value=x.uf||''; codIbge=x.ibge||null;
-      $('#rCepInfo').innerHTML=''; $('#rNum').focus(); }
-    catch(e){ $('#rCepInfo').innerHTML='· <span style="color:var(--warn)">CEP não encontrado</span>'; } };
+  $('#rFone').onblur=()=>{ $('#rFone').value=ffone($('#rFone').value); };
   if(!id) setTimeout(()=>$('#rCpf').focus(),50);
-  if(id) $('#rDel').onclick=async()=>{ if(!await confirmar('Excluir <b>'+esc(r.nome)+'</b> e os pacientes dele?','Excluir')){ editarResponsavel(id); return; } try{ await api.excluirResponsavel(id); toast('Cadastro excluído.'); render(); }catch(e){ toast(e.message); } };
+  if(id) $('#rDel').onclick=async()=>{ if(!await confirmar('Excluir <b>'+esc(r.nome)+'</b> e os pacientes dele? Se ele só deixou de ser atendido, prefira desmarcar "Cliente ativo".','Excluir')){ editarResponsavel(id); return; } try{ await api.excluirResponsavel(id); toast('Cadastro excluído.'); ir('responsaveis'); }catch(e){ toast(e.message); } };
   $('#rOk').onclick=async()=>{ $('#rErr').textContent='';
-    if(!checaCpf()||!dig($('#rCpf').value)) { $('#rErr').textContent='Informe um CPF válido. Ele é obrigatório para emitir a nota.'; return; }
+    if(!checaCpf(true)||!dig($('#rCpf').value)) { $('#rErr').textContent='Informe um CPF válido. Ele é obrigatório para emitir a nota.'; return; }
     const nome=$('#rNome').value.trim(); if(nome.length<3){ $('#rErr').textContent='Informe o nome completo.'; return; }
     const lp=pacs.filter(p=>(p.nome||'').trim());
     const pcpf=lp.find(p=>p.cpf&&!cpfValido(p.cpf)); if(pcpf){ $('#rErr').textContent='O CPF de '+pcpf.nome+' está inválido.'; return; }
-    const em=$('#rEmail').value.trim(); if(em&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){ $('#rErr').textContent='E-mail inválido.'; return; }
+    const emRe=/^[^@\s]+@[^@\s]+\.[^@\s]+$/, em=$('#rEmail').value.trim(), em2=$('#rEmail2').value.trim();
+    if((em&&!emRe.test(em))||(em2&&!emRe.test(em2))){ $('#rErr').textContent='E-mail inválido.'; return; }
     $('#rOk').disabled=true;
-    const cidadeMudou=(r.cidade||'')!==$('#rCidade').value.trim();
-    try{ const novoId=await api.salvarResponsavel({id,cpf:$('#rCpf').value,nome,data_nascimento:$('#rNasc').value,telefone:dig($('#rFone').value),telefone2:dig($('#rFone2').value),email:em,
-        cep:dig($('#rCep').value),logradouro:$('#rLog').value.trim(),numero:$('#rNum').value.trim(),complemento:$('#rCompl').value.trim(),bairro:$('#rBairro').value.trim(),cidade:$('#rCidade').value.trim(),uf:$('#rUf').value.trim().toUpperCase(),
-        cod_ibge:(cidadeMudou&&codIbge===r.cod_ibge)?null:codIbge,origem:$('#rOrigem').value,observacoes:$('#rObs').value.trim(),nome_receita:nomeReceita},lp);
+    const end=lerEnd(), cidadeMudou=(r.cidade||'')!==end.cidade;
+    try{ const novoId=await api.salvarResponsavel({id,cpf:$('#rCpf').value,nome,genero:$('#rGen').value,apelido:$('#rApel').value.trim(),data_nascimento:$('#rNasc').value,rg:$('#rRg').value.trim(),orgao_rg:$('#rOrg').value.trim(),
+        estado_civil:$('#rEc').value,profissao:$('#rProf').value.trim(),telefone:dig($('#rFone').value),telefones_extra:[...document.querySelectorAll('#rTels .rTelX')].map(d=>({tel:dig(d.querySelector('.rTelN').value),desc:d.querySelector('.rTelD').value.trim()})).filter(t=>t.tel),
+        email:em,email2:em2,...end,endereco:montarEndereco(end)||r.endereco||null,cod_ibge:(cidadeMudou&&codIbge===r.cod_ibge)?null:codIbge,ativo:$('#rAtivo').checked,
+        origem:$('#rOrigem').value,indicado_por:$('#rIndic').value.trim(),observacoes:$('#rObs').value.trim(),nome_receita:nomeReceita},lp);
       fecharModal(); toast('Cadastro salvo.'); S.resp=await api.responsaveis();
-      if(voltarParaEmissao) emitirNota(novoId); else render(); }
+      if(voltarParaEmissao) emitirNota(novoId); else if(S.view==='cliente'||!id) abrirCliente(novoId); else render(); }
     catch(e){ $('#rErr').textContent=/duplicate|unique/i.test(e.message)?'Este CPF já está cadastrado.':e.message; $('#rOk').disabled=false; } };
 };
 
