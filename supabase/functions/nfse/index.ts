@@ -142,6 +142,23 @@ async function statusBusca() {
   return { configurada: !!c, certificado: c?.titular || null, validade: c?.validade || null, ultimo_uso: s?.atualizado_em || null, erro: s?.erro || null, erro_em: s?.erro_em || null };
 }
 
+// cópia de segurança diária (workflow backup.yml): todas as tabelas de dados, sem o certificado
+async function backup() {
+  const tabelas = ["configuracoes", "usuarios_autorizados", "responsaveis", "pacientes", "notas", "categorias", "lancamentos"];
+  const out: Record<string, unknown> = { gerado_em: agoraIso(), versao: 1 };
+  for (const t of tabelas) {
+    const linhas: unknown[] = [];
+    for (let de = 0; ; de += 1000) {
+      const { data, error } = await admin.from(t).select("*").range(de, de + 999);
+      if (error) throw new Error(t + ": " + error.message);
+      linhas.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    out[t] = linhas;
+  }
+  return out;
+}
+
 // lançamento automático no fluxo de caixa quando uma nota REAL é emitida
 async function lancarNota(n: any) {
   if (n.ambiente !== "producao") return;
@@ -283,6 +300,10 @@ Deno.serve(async (req) => {
     if (body.acao === "dados" || body.acao === "resultado") {
       try { await validarRobo(req); } catch { return json({ erro: "Robô não autorizado." }, 401); }
       return json(body.acao === "dados" ? await dados(body) : await resultado(body));
+    }
+    if (body.acao === "backup") {
+      try { await validarRobo(req, "backup.yml"); } catch { return json({ erro: "Robô não autorizado." }, 401); }
+      return json(await backup());
     }
     if (body.acao === "guardar_certificado") {
       try { await validarRobo(req, "instalar-certificado.yml"); } catch { return json({ erro: "Robô não autorizado." }, 401); }
