@@ -1,0 +1,11 @@
+{
+  "name": "Dra. Dalila Soares · Pediatria",
+  "short_name": "Consultório",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#2E3F75",
+  "theme_color": "#2E3F75",
+  "lang": "pt-BR",
+  "icons": []
+}

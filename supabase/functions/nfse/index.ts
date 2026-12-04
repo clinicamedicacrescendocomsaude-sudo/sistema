@@ -1,43 +1,47 @@
-// NFS-e do consultório: o sistema pede a emissão, o robô do GitHub (que tem o certificado A1)
-// emite e devolve o resultado. Mesma arquitetura do sistema Barbosa & Biondi.
-// Usuário: x-user-token (precisa estar em usuarios_autorizados). Robô: x-robo-token = token OIDC do GitHub.
-// Segredos da função: GH_TOKEN (chave do GitHub que aciona o robô), GH_REPO (ex.: consultorio/sistema-nfse)
-// O certificado para buscar o nome pelo CPF é instalado pelo workflow instalar-certificado.yml.
-// Publicar com "Verify JWT" DESLIGADO: a autenticação é feita aqui dentro.
+// Consultório Dra. Dalila Soares · NFS-e (Padrão Nacional), a partir do sistema Finanças B&B.
+// O sistema pede a emissão, o robô do GitHub (que tem o certificado A1) emite e devolve o resultado.
+// Usuário: x-user-token (só a titular emite). Robô: x-robo-token = token OIDC do GitHub Actions.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@5.9.6";
 
-const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-const REPO = (Deno.env.get("GH_REPO") || "").trim();
+const URL_SB = Deno.env.get("SUPABASE_URL")!;
+const admin = createClient(URL_SB, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+// "restrita" = produção restrita do governo (testes, sem valor fiscal). Passar a "producao" só com aprovação.
+const AMBIENTE: string = "restrita";
+const REPO = "clinicamedicacrescendocomsaude-sudo/sistema";
 const WORKFLOW = "nfse-emitir.yml";
 const AUDIENCIA = "consultorio-nfse";
-const SERIE = 1;
+// na restrita já houve DPS 1 e 2 (sistema anterior): começa adiante para não repetir número
+const SERIE = 1, NDPS_INICIAL = AMBIENTE === "restrita" ? 50 : 1;
+const agoraIso = () => new Date().toISOString();
 const JWKS = createRemoteJWKSet(new URL("https://token.actions.githubusercontent.com/.well-known/jwks"));
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-user-token, x-robo-token" };
 const json = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 const dig = (v: unknown) => String(v ?? "").replace(/\D/g, "");
-const agoraIso = () => new Date().toISOString();
 
-async function usuario(req: Request) {
+async function donoDaSessao(req: Request) {
   const { data: u } = await admin.auth.getUser(req.headers.get("x-user-token") || "");
-  const email = (u?.user?.email || "").toLowerCase();
-  if (!email) throw new Error("Sessão inválida. Entre de novo no sistema.");
-  const { data: a } = await admin.from("usuarios_autorizados").select("email,titular").ilike("email", email).maybeSingle();
-  if (!a) throw new Error("Este usuário não tem acesso ao sistema.");
-  return { email, titular: !!a.titular };
+  const uid = u?.user?.id; if (!uid) throw new Error("Sessão inválida. Entre de novo no sistema.");
+  const { data: esc } = await admin.from("escritorio").select("dono_id").limit(1).maybeSingle();
+  const dono = esc?.dono_id || uid;
+  if (uid !== dono) throw new Error("Só a titular do consultório pode emitir nota fiscal.");
+  return dono;
+}
+
+// busca do nome pelo CPF: titular ou usuário ativo com permissão de cadastrar clientes
+async function podeCadastrar(req: Request) {
+  const { data: u } = await admin.auth.getUser(req.headers.get("x-user-token") || "");
+  const uid = u?.user?.id; if (!uid) throw new Error("Sessão inválida. Entre de novo no sistema.");
+  const { data: esc } = await admin.from("escritorio").select("dono_id").limit(1).maybeSingle();
+  if (esc?.dono_id === uid) return;
+  const { data: m } = await admin.from("membros").select("ativo,permissoes").eq("user_id", uid).maybeSingle();
+  if (!m?.ativo || !m?.permissoes?.clientes?.editar) throw new Error("Sem permissão para cadastrar clientes.");
 }
 
 async function validarRobo(req: Request, wf = WORKFLOW) {
   const { payload } = await jwtVerify(req.headers.get("x-robo-token") || "", JWKS, { issuer: "https://token.actions.githubusercontent.com", audience: AUDIENCIA });
-  if (!REPO || payload.repository !== REPO || !String(payload.workflow_ref || "").startsWith(`${REPO}/.github/workflows/${wf}@`)) throw new Error("Robô não autorizado.");
+  if (payload.repository !== REPO || !String(payload.workflow_ref || "").startsWith(`${REPO}/.github/workflows/${wf}@`)) throw new Error("Robô não autorizado.");
 }
-
-async function config() {
-  const { data } = await admin.from("configuracoes").select("*").eq("id", 1).single();
-  return data;
-}
-
-
 // ---------------------------------------------------------------------------
 // Busca do nome pelo CPF no Emissor Nacional (a mesma consulta que o portal faz
 // quando se digita o CPF do tomador). O login é feito com o CERTIFICADO A1 da
@@ -110,7 +114,7 @@ async function loginEmissor(): Promise<Jar> {
   return j;
 }
 
-async function consultarCpf(_u: { titular: boolean }, body: any) {
+async function consultarCpf(body: any) {
   const cpf = dig(body.cpf);
   if (cpf.length !== 11) throw new Error("CPF incompleto.");
   const { data: s } = await admin.from("emissor_sessao").select("cookies").eq("id", 1).maybeSingle();
@@ -144,8 +148,8 @@ async function statusBusca() {
 
 // cópia de segurança diária (workflow backup.yml): todas as tabelas de dados, sem o certificado
 async function backup() {
-  const tabelas = ["configuracoes", "usuarios_autorizados", "responsaveis", "pacientes", "notas", "categorias", "lancamentos"];
-  const out: Record<string, unknown> = { gerado_em: agoraIso(), versao: 1 };
+  const tabelas = ["escritorio", "membros", "contas", "categorias", "clientes", "favorecidos", "lancamentos", "metas", "preferencias", "nfse_emissoes", "nfse_importacoes"];
+  const out: Record<string, unknown> = { gerado_em: agoraIso(), versao: 2 };
   for (const t of tabelas) {
     const linhas: unknown[] = [];
     for (let de = 0; ; de += 1000) {
@@ -159,137 +163,158 @@ async function backup() {
   return out;
 }
 
-// lançamento automático no fluxo de caixa quando uma nota REAL é emitida
-async function lancarNota(n: any) {
-  if (n.ambiente !== "producao") return;
-  const { data: cat } = await admin.from("categorias").select("id").eq("tipo", "entrada").eq("nome", "Consultas").maybeSingle();
-  await admin.from("lancamentos").upsert({ tipo: "entrada", data: n.competencia, valor: n.valor, categoria_id: cat?.id || null,
-    descricao: "Consulta" + (n.paciente_nome ? " · " + n.paciente_nome : "") + " · NFS-e " + (n.numero || ""), forma_pagamento: n.forma_pagamento || null,
-    situacao: n.forma_pagamento ? "pago" : "pendente", responsavel_id: n.responsavel_id, nota_id: n.id, criado_por: n.criado_por }, { onConflict: "nota_id" });
-}
 
-async function acionarRobo(id: string, op: string) {
-  const gh = (Deno.env.get("GH_TOKEN") || "").replace(/\s+/g, ""); if (!gh || !REPO) throw new Error("Robô não configurado no servidor (GH_TOKEN / GH_REPO).");
-  const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST",
-    headers: { Authorization: "Bearer " + gh, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "consultorio-nfse" },
-    body: JSON.stringify({ ref: "main", inputs: { id, op } }) });
-  if (r.status !== 204) console.error("dispatch", r.status, gh.slice(0, 11), gh.length, (await r.text()).slice(0, 300));
-  return r.status;
-}
 
-async function emitir(u: { email: string }, body: any) {
-  const cfg = await config();
-  const { data: r } = await admin.from("responsaveis").select("id,nome,cpf").eq("id", body.responsavel_id).maybeSingle();
-  if (!r) throw new Error("Escolha o responsável (quem paga a consulta).");
-  const cpf = dig(r.cpf);
-  if (cpf.length !== 11) throw new Error("O cadastro do responsável está sem CPF válido.");
-  let paciente: any = null;
-  if (body.paciente_id) {
-    const { data: p } = await admin.from("pacientes").select("id,nome,responsavel_id").eq("id", body.paciente_id).maybeSingle();
-    if (!p || p.responsavel_id !== r.id) throw new Error("O paciente escolhido não pertence a este responsável.");
-    paciente = p;
-  }
-  const valor = Math.round(Number(body.valor) * 100) / 100;
-  if (!(valor > 0)) throw new Error("Informe o valor da consulta.");
+async function emitir(dono: string, body: any) {
+  const { data: l } = await admin.from("lancamentos").select("*").eq("id", body.lancamento_id).eq("user_id", dono).maybeSingle();
+  if (!l) throw new Error("Lançamento não encontrado.");
+  if (l.tipo !== "receita" || l.escopo !== "escritorio") throw new Error("Só receitas do consultório geram nota fiscal.");
+  if (l.nf_emitida) throw new Error("Este lançamento já tem nota fiscal" + (l.nf_numero ? " (nº " + l.nf_numero + ")" : "") + ".");
+  if (!l.cliente_id) throw new Error("Vincule o cliente ao lançamento antes de emitir.");
+  // paciente menor ou incapaz: o tomador é o responsável cadastrado
+  const { data: cv } = await admin.from("clientes").select("nome,documento,representante_id").eq("id", l.cliente_id).maybeSingle();
+  let c = cv;
+  if (cv?.representante_id) { const { data: r } = await admin.from("clientes").select("nome,documento").eq("id", cv.representante_id).maybeSingle(); if (r) c = { ...r, representante_id: null }; }
+  const doc = dig(c?.documento);
+  if (!c || ![11, 14].includes(doc.length)) throw new Error(cv?.representante_id ? "O responsável pelo paciente está sem CPF/CNPJ válido no cadastro." : "O cadastro do cliente está sem CPF/CNPJ válido.");
+  const { data: abertas } = await admin.from("nfse_emissoes").select("id,status,created_at").eq("lancamento_id", l.id).in("status", ["solicitada", "enviada", "emitida"]);
+  const { data: canc } = await admin.from("nfse_emissoes").select("id").eq("lancamento_id", l.id).eq("cancel_status", "cancelada");
+  const ativas = (abertas || []).filter((e) => !(canc || []).some((c) => c.id === e.id));
+  if (ativas.some((e) => e.status === "emitida")) throw new Error("Já existe nota emitida para este lançamento.");
+  if (ativas.some((e) => e.status !== "emitida" && Date.now() - Date.parse(e.created_at) < 10 * 60e3)) throw new Error("Já há uma emissão em andamento para este lançamento. Aguarde.");
+  // no cartão a nota sai pelo preço cheio cobrado do cliente (a taxa da máquina é despesa do escritório)
+  const valorNota = /cart/i.test(l.forma_pagamento || "") && l.valor_original != null && Number(l.valor_original) > Number(l.valor) ? Number(l.valor_original) : Number(l.valor);
   const descricao = String(body.descricao || "").trim();
-  if (descricao.length < 5) throw new Error("Informe a descrição do serviço.");
+  if (!descricao) throw new Error("Informe a descrição do serviço.");
   const competencia = /^\d{4}-\d{2}-\d{2}$/.test(body.competencia || "") ? body.competencia : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
-  // evita nota em dobro: mesma pessoa, mesmo valor, emissão em andamento há menos de 10 min
-  const { data: andamento } = await admin.from("notas").select("id,created_at").eq("responsavel_id", r.id).eq("valor", valor).in("status", ["solicitada", "enviada"]);
-  if ((andamento || []).some((n) => Date.now() - Date.parse(n.created_at) < 10 * 60e3)) throw new Error("Já há uma emissão em andamento para este responsável com este valor. Aguarde.");
   let row: any = null;
   for (let t = 0; t < 3 && !row; t++) {
-    const { data: ult } = await admin.from("notas").select("ndps").eq("ambiente", cfg.ambiente).eq("serie", SERIE).order("ndps", { ascending: false }).limit(1).maybeSingle();
-    const ndps = (ult?.ndps || 0) + 1;
-    const { data, error } = await admin.from("notas").insert({ responsavel_id: r.id, paciente_id: paciente?.id || null, ambiente: cfg.ambiente, serie: SERIE, ndps,
-      valor, descricao: descricao.slice(0, 2000), competencia, forma_pagamento: body.forma_pagamento || null, toma_doc: cpf, toma_nome: r.nome,
-      paciente_nome: paciente?.nome || null, criado_por: u.email }).select().single();
+    const { data: ult } = await admin.from("nfse_emissoes").select("ndps").eq("user_id", dono).eq("ambiente", AMBIENTE).eq("serie", SERIE).order("ndps", { ascending: false }).limit(1).maybeSingle();
+    const ndps = Math.max(NDPS_INICIAL, (ult?.ndps || 0) + 1);
+    const { data, error } = await admin.from("nfse_emissoes").insert({ user_id: dono, lancamento_id: l.id, cliente_id: l.cliente_id, ambiente: AMBIENTE, serie: SERIE, ndps,
+      valor: valorNota, descricao: descricao.slice(0, 2000), competencia, toma_doc: doc, toma_nome: c.nome }).select().single();
     if (!error) row = data; else if (!/duplicate|unique/i.test(error.message)) throw new Error(error.message);
   }
-  if (!row) throw new Error("Não consegui reservar o número da nota. Tente de novo.");
+  if (!row) throw new Error("Não consegui reservar o número da DPS. Tente de novo.");
   const st = await acionarRobo(row.id, "emitir");
   if (st !== 204) {
     const msg = "Não consegui acionar o robô (GitHub " + st + ").";
-    await admin.from("notas").update({ status: "erro", erro: msg, updated_at: agoraIso() }).eq("id", row.id);
+    await admin.from("nfse_emissoes").update({ status: "erro", erro: msg, updated_at: new Date().toISOString() }).eq("id", row.id);
     throw new Error(msg);
   }
-  return { id: row.id, ambiente: row.ambiente, ndps: row.ndps };
+  return { id: row.id, ambiente: AMBIENTE, ndps: row.ndps };
 }
 
-async function pedirCancelamento(body: any) {
+async function acionarRobo(id: string, op: string) {
+  const gh = (Deno.env.get("GH_TOKEN") || "").trim(); if (!gh) throw new Error("Chave do GitHub (GH_TOKEN) não configurada no servidor.");
+  const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, { method: "POST",
+    headers: { Authorization: "Bearer " + gh, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "consultorio-nfse" },
+    body: JSON.stringify({ ref: "main", inputs: { id, op } }) });
+  if (r.status !== 204) console.error("dispatch", r.status, (await r.text()).slice(0, 300));
+  return r.status;
+}
+
+async function pedirCancelamento(dono: string, body: any) {
   const codigo = Number(body.codigo), motivo = String(body.motivo || "").trim();
   if (![1, 2, 9].includes(codigo)) throw new Error("Escolha o motivo do cancelamento.");
   if (motivo.length < 15) throw new Error("A justificativa precisa ter pelo menos 15 caracteres.");
-  const { data: n } = await admin.from("notas").select("*").eq("id", body.nota_id).maybeSingle();
-  if (!n || n.status !== "emitida") throw new Error("Só é possível cancelar nota emitida.");
-  if (n.cancel_status === "cancelada") throw new Error("Esta nota já foi cancelada.");
-  if (["solicitado", "enviado"].includes(n.cancel_status) && Date.now() - Date.parse(n.cancel_pedido_em || n.updated_at) < 10 * 60e3) throw new Error("Já há um cancelamento em andamento. Aguarde.");
-  await admin.from("notas").update({ cancel_status: "solicitado", cancel_codigo: codigo, cancel_motivo: motivo.slice(0, 255), cancel_erro: null, cancel_pedido_em: agoraIso(), updated_at: agoraIso() }).eq("id", n.id);
-  const st = await acionarRobo(n.id, "cancelar");
+  const { data: e } = await admin.from("nfse_emissoes").select("*").eq("user_id", dono).eq("lancamento_id", body.lancamento_id).eq("status", "emitida").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (!e) throw new Error("Não achei nota emitida pelo sistema para este lançamento.");
+  if (e.cancel_status === "cancelada") throw new Error("Esta nota já foi cancelada.");
+  if (["solicitado", "enviado"].includes(e.cancel_status) && Date.now() - Date.parse(e.cancel_pedido_em || e.updated_at) < 10 * 60e3) throw new Error("Já há um cancelamento em andamento. Aguarde.");
+  await admin.from("nfse_emissoes").update({ cancel_status: "solicitado", cancel_codigo: codigo, cancel_motivo: motivo.slice(0, 255), cancel_erro: null, cancel_pedido_em: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", e.id);
+  const st = await acionarRobo(e.id, "cancelar");
   if (st !== 204) {
     const msg = "Não consegui acionar o robô (GitHub " + st + ").";
-    await admin.from("notas").update({ cancel_status: "erro", cancel_erro: msg }).eq("id", n.id);
+    await admin.from("nfse_emissoes").update({ cancel_status: "erro", cancel_erro: msg }).eq("id", e.id);
     throw new Error(msg);
   }
-  return { id: n.id };
+  return { id: e.id };
 }
 
-async function mudarAmbiente(u: { titular: boolean }, body: any) {
-  if (!u.titular) throw new Error("Só o titular pode mudar o ambiente de emissão.");
-  const amb = body.ambiente === "producao" ? "producao" : "restrita";
-  if (amb === "producao" && body.confirmacao !== "PRODUCAO") throw new Error("Digite PRODUCAO para confirmar.");
-  await admin.from("configuracoes").update({ ambiente: amb, atualizado_em: agoraIso() }).eq("id", 1);
-  return { ambiente: amb };
+// importação das notas emitidas fora do sistema (portal do governo): o robô lê o Ambiente Nacional
+async function pedirImportacao(dono: string) {
+  const { data: ab } = await admin.from("nfse_importacoes").select("id,created_at").eq("user_id", dono).in("status", ["solicitada", "enviada"]).order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (ab && Date.now() - Date.parse(ab.created_at) < 10 * 60e3) return { id: ab.id };
+  const { data: row, error } = await admin.from("nfse_importacoes").insert({ user_id: dono, ambiente: AMBIENTE }).select().single();
+  if (error) throw new Error(error.message);
+  const st = await acionarRobo(row.id, "importar");
+  if (st !== 204) {
+    const msg = "Não consegui acionar o robô (GitHub " + st + ").";
+    await admin.from("nfse_importacoes").update({ status: "erro", erro: msg }).eq("id", row.id);
+    throw new Error(msg);
+  }
+  return { id: row.id };
 }
-
-async function convidar(u: { titular: boolean }, body: any) {
-  if (!u.titular) throw new Error("Só o titular pode convidar usuários.");
-  const email = String(body.email || "").trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error("E-mail inválido.");
-  await admin.from("usuarios_autorizados").upsert({ email, nome: String(body.nome || "").trim() || null, titular: false });
-  const { error } = await admin.auth.admin.inviteUserByEmail(email, body.origem ? { redirectTo: String(body.origem) } : undefined);
-  if (error && !/already|registered|exists/i.test(error.message)) throw new Error("Usuário autorizado, mas o convite falhou: " + error.message);
-  return { ok: true, ja_tinha_login: !!error };
-}
-
-async function removerUsuario(u: { titular: boolean; email: string }, body: any) {
-  if (!u.titular) throw new Error("Só o titular pode remover usuários.");
-  const email = String(body.email || "").trim().toLowerCase();
-  if (email === u.email) throw new Error("Você não pode remover a si mesmo.");
-  await admin.from("usuarios_autorizados").delete().ilike("email", email).eq("titular", false);
+const tag = (x: string, t: string) => (x.match(new RegExp("<" + t + ">([^<]*)</" + t + ">")) || [])[1] || "";
+async function concluirImportacao(imp: any, body: any) {
+  const agora = new Date().toISOString();
+  if (!body.ok) { await admin.from("nfse_importacoes").update({ status: "erro", erro: String(body.erro || "Erro sem descrição").slice(0, 2000), updated_at: agora }).eq("id", imp.id); return { ok: true }; }
+  const dono = imp.user_id, notas: any[] = Array.isArray(body.notas) ? body.notas : [];
+  const { data: lancs } = await admin.from("lancamentos").select("id,cliente_id,valor,nf_numero").eq("user_id", dono).eq("tipo", "receita").eq("escopo", "escritorio").not("nf_numero", "is", null);
+  const { data: ems } = await admin.from("nfse_emissoes").select("id,lancamento_id,chave,status").eq("user_id", dono).eq("ambiente", imp.ambiente);
+  const conhecidas = new Map((ems || []).filter((x) => x.chave).map((x) => [x.chave, x]));
+  const ocupado = new Set((ems || []).filter((x) => x.status === "emitida").map((x) => x.lancamento_id));
+  let ligadas = 0, ja = 0; const sem: any[] = [];
+  for (const n of notas) {
+    const chave = dig(n.chave), numero = String(parseInt(dig(n.numero)) || ""), xml = String(n.xml || "");
+    if (chave.length !== 50 || !numero || !xml) continue;
+    const toma = (xml.match(/<toma>([\s\S]*?)<\/toma>/) || [])[1] || "";
+    const info = { numero, chave, tomador: tag(toma, "xNome"), valor: Number(tag(xml, "vServ")) || null, competencia: tag(xml, "dCompet") || null, cancelada: !!n.cancelada };
+    const ex = conhecidas.get(chave);
+    if (ex) { ja++; if (n.cancelada) await admin.from("nfse_emissoes").update({ cancel_status: "cancelada" }).eq("id", ex.id).neq("cancel_status", "cancelada"); continue; }
+    const l = (lancs || []).find((x) => String(parseInt(dig(x.nf_numero)) || "") === numero && !ocupado.has(x.id));
+    if (!l) { sem.push(info); continue; }
+    const { error } = await admin.from("nfse_emissoes").insert({ user_id: dono, lancamento_id: l.id, cliente_id: l.cliente_id, ambiente: imp.ambiente, serie: 0, ndps: Number(numero),
+      valor: info.valor ?? l.valor, descricao: (tag(xml, "xDescServ") || "Serviço").slice(0, 2000), competencia: info.competencia || agora.slice(0, 10),
+      toma_doc: tag(toma, "CPF") || tag(toma, "CNPJ") || null, toma_nome: info.tomador || null, status: "emitida", numero, chave, nfse_xml: xml, origem: "importada",
+      ...(n.cancelada ? { cancel_status: "cancelada" } : {}) });
+    if (error) { sem.push({ ...info, erro: error.message.slice(0, 200) }); continue; }
+    ocupado.add(l.id); ligadas++;
+  }
+  sem.sort((a, b) => Number(b.numero) - Number(a.numero));
+  await admin.from("nfse_importacoes").update({ status: "concluida", resultado: { lidas: notas.length, ligadas, ja, sem: sem.slice(0, 300) }, updated_at: agora }).eq("id", imp.id);
   return { ok: true };
 }
 
 async function dados(body: any) {
-  const { data: n } = await admin.from("notas").select("*").eq("id", body.id).maybeSingle();
-  if (body.op === "cancelar") {
-    if (!n || n.status !== "emitida" || n.cancel_status !== "solicitado" || Date.now() - Date.parse(n.cancel_pedido_em) > 30 * 60e3) throw new Error("Cancelamento inexistente, já processado ou expirado.");
-    await admin.from("notas").update({ cancel_status: "enviado" }).eq("id", n.id);
-    return { ambiente: n.ambiente, chave: n.chave, codigo: n.cancel_codigo, motivo: n.cancel_motivo };
+  if (body.op === "importar") {
+    const { data: imp } = await admin.from("nfse_importacoes").select("*").eq("id", body.id).maybeSingle();
+    if (!imp || imp.status !== "solicitada" || Date.now() - Date.parse(imp.created_at) > 30 * 60e3) throw new Error("Importação inexistente, já processada ou expirada.");
+    await admin.from("nfse_importacoes").update({ status: "enviada", updated_at: new Date().toISOString() }).eq("id", imp.id);
+    return { ambiente: imp.ambiente };
   }
-  if (!n || n.status !== "solicitada" || Date.now() - Date.parse(n.created_at) > 30 * 60e3) throw new Error("Emissão inexistente, já processada ou expirada.");
-  await admin.from("notas").update({ status: "enviada", updated_at: agoraIso() }).eq("id", n.id);
-  const cfg = await config();
-  return { ambiente: n.ambiente, serie: n.serie, ndps: n.ndps, valor: n.valor, descricao: n.descricao, competencia: n.competencia,
-    toma_doc: n.toma_doc, toma_nome: n.toma_nome, cod_municipio: cfg.cod_municipio, c_trib_nac: cfg.c_trib_nac, p_tot_trib_sn: cfg.p_tot_trib_sn };
+  const { data: e } = await admin.from("nfse_emissoes").select("*").eq("id", body.id).maybeSingle();
+  if (body.op === "cancelar") {
+    if (!e || e.status !== "emitida" || e.cancel_status !== "solicitado" || Date.now() - Date.parse(e.cancel_pedido_em) > 30 * 60e3) throw new Error("Cancelamento inexistente, já processado ou expirado.");
+    await admin.from("nfse_emissoes").update({ cancel_status: "enviado" }).eq("id", e.id);
+    return { ambiente: e.ambiente, chave: e.chave, codigo: e.cancel_codigo, motivo: e.cancel_motivo };
+  }
+  if (!e || e.status !== "solicitada" || Date.now() - Date.parse(e.created_at) > 30 * 60e3) throw new Error("Emissão inexistente, já processada ou expirada.");
+  await admin.from("nfse_emissoes").update({ status: "enviada", updated_at: new Date().toISOString() }).eq("id", e.id);
+  return { ambiente: e.ambiente, serie: e.serie, ndps: e.ndps, valor: e.valor, descricao: e.descricao, competencia: e.competencia, toma_doc: e.toma_doc, toma_nome: e.toma_nome };
 }
 
 async function resultado(body: any) {
-  const { data: n } = await admin.from("notas").select("*").eq("id", body.id).maybeSingle();
+  if (body.op === "importar") {
+    const { data: imp } = await admin.from("nfse_importacoes").select("*").eq("id", body.id).maybeSingle();
+    if (!imp || imp.status !== "enviada") throw new Error("Importação não está aguardando resultado.");
+    return await concluirImportacao(imp, body);
+  }
+  const { data: e } = await admin.from("nfse_emissoes").select("*").eq("id", body.id).maybeSingle();
   if (body.op === "cancelar") {
-    if (!n || n.cancel_status !== "enviado") throw new Error("Cancelamento não está aguardando resultado.");
+    if (!e || e.cancel_status !== "enviado") throw new Error("Cancelamento não está aguardando resultado.");
     if (body.ok) {
-      await admin.from("notas").update({ cancel_status: "cancelada", cancelada_em: agoraIso(), cancel_erro: null, updated_at: agoraIso() }).eq("id", n.id);
-      await admin.from("lancamentos").delete().eq("nota_id", n.id);
-    }
-    else await admin.from("notas").update({ cancel_status: "erro", cancel_erro: String(body.erro || "Erro sem descrição").slice(0, 2000) }).eq("id", n.id);
+      await admin.from("nfse_emissoes").update({ cancel_status: "cancelada", cancelada_em: new Date().toISOString(), cancel_erro: null, updated_at: new Date().toISOString() }).eq("id", e.id);
+      if (e.lancamento_id) await admin.from("lancamentos").update({ nf_emitida: false, nf_numero: null }).eq("id", e.lancamento_id);
+    } else await admin.from("nfse_emissoes").update({ cancel_status: "erro", cancel_erro: String(body.erro || "Erro sem descrição").slice(0, 2000) }).eq("id", e.id);
     return { ok: true };
   }
-  if (!n || n.status !== "enviada") throw new Error("Emissão não está aguardando resultado.");
+  if (!e || e.status !== "enviada") throw new Error("Emissão não está aguardando resultado.");
   const ok = !!body.ok && !!body.numero;
-  await admin.from("notas").update({ status: ok ? "emitida" : "erro", numero: body.numero || null, chave: body.chave || null,
-    erro: ok ? null : String(body.erro || "Erro sem descrição").slice(0, 2000), nfse_xml: body.nfse_xml || null, updated_at: agoraIso() }).eq("id", n.id);
-  if (ok) { try { await lancarNota({ ...n, numero: body.numero }); } catch (e) { console.error("caixa", (e as Error).message); } }
+  await admin.from("nfse_emissoes").update({ status: ok ? "emitida" : "erro", numero: body.numero || null, chave: body.chave || null,
+    erro: ok ? null : String(body.erro || "Erro sem descrição").slice(0, 2000), nfse_xml: body.nfse_xml || null, updated_at: new Date().toISOString() }).eq("id", e.id);
+  if (ok && e.lancamento_id) await admin.from("lancamentos").update({ nf_emitida: true, nf_numero: String(body.numero) }).eq("id", e.lancamento_id);
   return { ok: true };
 }
 
@@ -297,10 +322,11 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const body = await req.json().catch(() => ({}));
-    if (body.acao === "dados" || body.acao === "resultado") {
-      try { await validarRobo(req); } catch { return json({ erro: "Robô não autorizado." }, 401); }
-      return json(body.acao === "dados" ? await dados(body) : await resultado(body));
-    }
+    if (body.acao === "emitir") return json(await emitir(await donoDaSessao(req), body));
+    if (body.acao === "cancelar") return json(await pedirCancelamento(await donoDaSessao(req), body));
+    if (body.acao === "importar") return json(await pedirImportacao(await donoDaSessao(req)));
+    if (body.acao === "consultar_cpf") { await podeCadastrar(req); return json(await consultarCpf(body)); }
+    if (body.acao === "status_busca") { await donoDaSessao(req); return json(await statusBusca()); }
     if (body.acao === "backup") {
       try { await validarRobo(req, "backup.yml"); } catch { return json({ erro: "Robô não autorizado." }, 401); }
       return json(await backup());
@@ -309,14 +335,10 @@ Deno.serve(async (req) => {
       try { await validarRobo(req, "instalar-certificado.yml"); } catch { return json({ erro: "Robô não autorizado." }, 401); }
       return json(await guardarCertificado(body));
     }
-    const u = await usuario(req);
-    if (body.acao === "emitir") return json(await emitir(u, body));
-    if (body.acao === "cancelar") return json(await pedirCancelamento(body));
-    if (body.acao === "ambiente") return json(await mudarAmbiente(u, body));
-    if (body.acao === "convidar") return json(await convidar(u, body));
-    if (body.acao === "remover_usuario") return json(await removerUsuario(u, body));
-    if (body.acao === "consultar_cpf") return json(await consultarCpf(u, body));
-    if (body.acao === "status_busca") return json(await statusBusca());
+    if (body.acao === "dados" || body.acao === "resultado") {
+      try { await validarRobo(req); } catch { return json({ erro: "Robô não autorizado." }, 401); }
+      return json(body.acao === "dados" ? await dados(body) : await resultado(body));
+    }
     return json({ erro: "Ação desconhecida." }, 400);
   } catch (e) {
     return json({ erro: (e as Error).message }, 400);

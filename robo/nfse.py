@@ -1,5 +1,4 @@
-"""Emissão de NFS-e no Sistema Nacional (Sefin Nacional) com o certificado A1 do consultório.
-Adaptado do robô do sistema Barbosa & Biondi (testado na produção restrita em dez/2026).
+"""Emissão de NFS-e no Sistema Nacional (Sefin Nacional) com o certificado A1 do escritório.
 
 Roda no GitHub Actions (OpenSSL), porque a Sefin pede o certificado de um jeito que o servidor
 do sistema (Supabase/Deno) não suporta. Lê tudo de variáveis de ambiente; nunca imprime o
@@ -13,7 +12,6 @@ Variáveis:
   NFSE_TOMA_DOC, NFSE_TOMA_NOME  CPF/CNPJ e nome do tomador (opcionais)
   NFSE_COMPETENCIA               AAAA-MM-DD (opcional; padrão: hoje)
   NFSE_PTOTTRIBSN                % aproximado de tributos do Simples (alíquota efetiva)
-  NFSE_COD_MUN, NFSE_CTRIBNAC    município (IBGE) e código de tributação nacional do serviço
 Saída: JSON em stdout e no arquivo indicado por NFSE_SAIDA (se houver).
 """
 import base64, gzip, json, os, re, sys, tempfile
@@ -29,15 +27,9 @@ from signxml import XMLSigner, methods, namespaces
 NS = "http://www.sped.fazenda.gov.br/nfse"
 URLS = {"restrita": "https://sefin.producaorestrita.nfse.gov.br/SefinNacional",
         "producao": "https://sefin.nfse.gov.br/SefinNacional"}
+COD_MUN = "3121605"          # Diamantina/MG (código IBGE): local do prestador e da prestação
+C_TRIB_NAC = "040101"        # 04.01.01 Medicina (confirmar com a contadora)
 VER_APLIC = "ConsultorioDS-1.0"
-
-
-def cod_mun():
-    return re.sub(r"\D", "", os.environ.get("NFSE_COD_MUN") or "3121605")   # Diamantina/MG
-
-
-def c_trib_nac():
-    return re.sub(r"\D", "", os.environ.get("NFSE_CTRIBNAC") or "040101")
 
 
 def env(nome, padrao=None):
@@ -69,7 +61,6 @@ def montar_dps(cnpj, amb):
     descricao = env("NFSE_DESCRICAO").strip()[:2000]
     agora = datetime.now(timezone(timedelta(hours=-3))) - timedelta(minutes=1)
     compet = env("NFSE_COMPETENCIA", agora.strftime("%Y-%m-%d"))
-    COD_MUN, C_TRIB_NAC = cod_mun(), c_trib_nac()
     id_dps = "DPS" + COD_MUN + "2" + cnpj + serie.zfill(5) + ndps.zfill(15)
 
     raiz = etree.Element(f"{{{NS}}}DPS", nsmap={None: NS}, versao="1.01")
@@ -110,7 +101,7 @@ def montar_dps(cnpj, amb):
     trib = sub(val, "trib")
     tm = sub(trib, "tribMun"); sub(tm, "tribISSQN", "1"); sub(tm, "tpRetISSQN", "1")
     # ME/EPP do Simples: informa o percentual aproximado de tributos do Simples (alíquota efetiva do DAS)
-    tt = sub(trib, "totTrib"); sub(tt, "pTotTribSN", f"{Decimal(env('NFSE_PTOTTRIBSN', '6.00')):.2f}")
+    tt = sub(trib, "totTrib"); sub(tt, "pTotTribSN", f"{Decimal(env('NFSE_PTOTTRIBSN', '2.00')):.2f}")
     return raiz, id_dps
 
 
@@ -261,10 +252,75 @@ def cancelar():
     return {"ok": False, "http": r.status_code, "erro": txt}
 
 
+ADN = {"restrita": "https://adn.producaorestrita.nfse.gov.br/contribuintes",
+       "producao": "https://adn.nfse.gov.br/contribuintes"}
+EVENTOS_CANCELA = ("e101101", "e105102", "e305101", "e105104")  # cancelamento, substituição, ofício, deferido
+
+
+def importar(max_paginas=40):
+    """Lê no Ambiente Nacional (ADN) todas as NFS-e e eventos do CNPJ do certificado.
+    Devolve as notas (número, chave, XML) e quais delas foram canceladas."""
+    amb = env("NFSE_AMBIENTE", "restrita")
+    chave, cert, extras, cnpj = carregar_certificado()
+    notas, canceladas, nsu, docs = {}, set(), int(env("NFSE_NSU", "0")), 0
+    with tempfile.TemporaryDirectory() as d, _cliente(chave, cert, extras, d) as cli:
+        for _ in range(max_paginas):
+            r = None
+            for tentativa in range(5):  # o ADN às vezes derruba a conexão sem responder: espera e tenta de novo
+                try:
+                    r = cli.get(f"{ADN[amb]}/DFe/{nsu}", params={"cnpjConsulta": cnpj, "lote": "true"})
+                    if r.status_code in (429, 502, 503, 504):
+                        raise httpx.TransportError(f"HTTP {r.status_code}")
+                    break
+                except httpx.TransportError:
+                    if tentativa == 4:
+                        raise
+                    import time
+                    time.sleep(5 * (tentativa + 1))
+            j = _json(r)
+            lote = (j.get("LoteDFe") or j.get("loteDFe")) if isinstance(j, dict) else None
+            if r.status_code not in (200, 404) and not lote:
+                return {"ok": False, "erro": f"ADN HTTP {r.status_code}: " + json.dumps(j, ensure_ascii=False)[:800]}
+            if not lote:
+                break
+            for it in lote:
+                docs += 1
+                nsu = max(nsu, int(it.get("NSU") or it.get("nsu") or 0))
+                arq = it.get("ArquivoXml") or it.get("arquivoXml")
+                if not arq:
+                    continue
+                try:
+                    x = gzip.decompress(base64.b64decode(arq)).decode("utf-8")
+                except Exception:
+                    continue
+                m = re.search(r'<infNFSe[^>]*Id="NFS(\d{50})"', x)
+                if m and "<nNFSe>" in x:
+                    emit = re.search(r"<emit>.*?<CNPJ>(\d+)</CNPJ>", x, re.S)
+                    if not emit or emit.group(1) != cnpj:
+                        continue  # nota em que o escritório é tomador, não emitente
+                    n = re.search(r"<nNFSe>(\d+)</nNFSe>", x).group(1)
+                    notas[m.group(1)] = {"chave": m.group(1), "numero": str(int(n)), "xml": x}
+                    continue
+                c = re.search(r"<chNFSe>(\d{50})</chNFSe>", x)
+                if c and any("<" + e in x for e in EVENTOS_CANCELA):
+                    canceladas.add(c.group(1))
+            st = (j.get("StatusProcessamento") or "") if isinstance(j, dict) else ""
+            if st in ("NenhumDocumentoLocalizado", "Rejeicao"):
+                break
+    for k in canceladas:
+        if k in notas:
+            notas[k]["cancelada"] = True
+    return {"ok": True, "notas": list(notas.values()), "docs": docs, "nsu": nsu}
+
+
 def main():
     out = processar()
     resumo = {k: v for k, v in out.items() if k != "nfse_xml"}
-    print(json.dumps(resumo, ensure_ascii=False, indent=1))
+    txt = json.dumps(resumo, ensure_ascii=False, indent=1)
+    print(txt)
+    if env("NFSE_SAIDA"):
+        with open(env("NFSE_SAIDA"), "w", encoding="utf-8") as f:
+            f.write(txt)
     return 0 if out.get("ok") else 1
 
 

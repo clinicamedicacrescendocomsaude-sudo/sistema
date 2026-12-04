@@ -1,15 +1,14 @@
-# Emissão e cancelamento de NFS-e acionados pelo sistema (botão "Emitir nota").
-# O sistema manda só o id; o robô busca os dados no servidor com um token de identidade do GitHub.
-# O certificado A1 fica nos segredos do repositório (NFSE_PFX_B64 e NFSE_PFX_SENHA) e nunca é impresso.
+# Emissão de NFS-e acionada pelo sistema (botão "Emitir NFS-e"). O ambiente (restrita ou produção) é definido no servidor.
+# O sistema manda só o id da emissão; o robô busca os dados no servidor com um token de identidade do GitHub.
 name: NFS-e emitir
 on:
   workflow_dispatch:
     inputs:
       id:
-        description: "Id da nota (gerado pelo sistema)"
+        description: "Id da emissão (gerado pelo sistema)"
         required: true
       op:
-        description: "emitir ou cancelar"
+        description: "emitir, cancelar ou importar"
         default: "emitir"
 permissions:
   id-token: write
@@ -33,5 +32,6 @@ jobs:
           NFSE_PFX_SENHA: ${{ secrets.NFSE_PFX_SENHA }}
           NFSE_ID: ${{ inputs.id }}
           NFSE_OP: ${{ inputs.op }}
+          NFSE_PTOTTRIBSN: "6.00"   # % aproximado de tributos do Simples: confirmar com a contadora
         working-directory: robo
         run: python emitir.py
