@@ -6,6 +6,16 @@
 const TIPOS_CONS = {primeira:'Primeira consulta', puericultura:'Puericultura', retorno:'Retorno', cortesia:'Cortesia'};
 const TIPOS_PRECO = ['primeira','puericultura','retorno']; // cortesia é sempre sem custo
 const ATEND = {particular:'Particular', cartao_serra:'Cartão Serra'};
+// desconto que a secretária pode dar a paciente de outro convênio
+const DESC_CONV_MAX = 50;
+const CONVENIOS = ['Unimed','Bradesco Saúde','SulAmérica','Amil','Cassi','Cemig Saúde','Geap','Saúde Caixa','Postal Saúde','Hapvida','NotreDame Intermédica','Ipsemg','Porto Seguro Saúde'];
+// conferência do número: não consulta a operadora, só barra números claramente inválidos
+const validaCarteirinha = c => { if(!c) return 'Informe o número da carteirinha.';
+  if(c.length < 6 || c.length > 20) return 'Número da carteirinha inválido: confira os dígitos (entre 6 e 20 números).';
+  if(/^(\d)\1+$/.test(c)) return 'Número da carteirinha inválido: todos os dígitos iguais.';
+  if('01234567890123456789'.includes(c) || '98765432109876543210'.includes(c)) return 'Número da carteirinha inválido: sequência.';
+  return ''; };
+const convTxt = l => l.convenio ? ` · ${esc(l.convenio)} (desc. ${brl(l.desconto||0)})` : '';
 const FORMAS_CONS = ['Pix','Dinheiro','Cartão de débito','Cartão de crédito','Transferência'];
 const PARENTESCOS = ['mãe','pai','avó','avô','tia','tio','madrasta','padrasto','tutora','tutor','irmã','irmão','outro'];
 const ORIGENS_CONS = ['Indicação de outro paciente','Indicação de médico','Maternidade / hospital','Instagram','Google','Cartão Serra','Já era paciente','Outro'];
@@ -135,7 +145,7 @@ VIEWS.consultas = () => {
   ${L.map(l => { const p=byId(S.clientes,l.cliente_id), t=tomadorDe(l);
     return `<tr style="cursor:pointer" onclick="formConsulta('${l.id}')"><td>${fdata(l.data)}</td>
     <td><b>${esc(p?.nome||'(paciente excluído)')}</b>${p?.nascimento?'<br><span class="muted" style="font-size:12px">'+idadeTxt(p.nascimento)+'</span>':''}</td>
-    <td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}</td><td>${esc(t?.nome||'')}</td><td>${esc(l.forma_pagamento||'')}</td>
+    <td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}${convTxt(l)}</td><td>${esc(t?.nome||'')}</td><td>${esc(l.forma_pagamento||'')}</td>
     <td class="num">${brl(l.valor)}</td><td>${pillSit(l)} ${pillNf(l)}</td>
     <td class="num no-print">${!l.pago&&(ehDono()||l.data>=hoje())?`<button class="btn sm" onclick="event.stopPropagation();baixar('${l.id}')">Receber</button>`:''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta neste período.</td></tr>'}
   </tbody>${L.length&&tot?`<tfoot><tr><td colspan="6"><b>Total</b></td><td class="num"><b>${brl(sum(L))}</b></td><td colspan="2"></td></tr></tfoot>`:''}</table></div></div>`;
@@ -144,7 +154,7 @@ VIEWS.consultas = () => {
 window.exportarConsultas = () => {
   const rows = (window._consFiltradas||[]).map(l => { const p=byId(S.clientes,l.cliente_id), t=tomadorDe(l);
     return {Data:fdata(l.data), Paciente:p?.nome||'', Nascimento:fdata(p?.nascimento||''), Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'],
-      'Nota em nome de':t?.nome||'', 'CPF do tomador':t?.documento||'', 'Forma de pagamento':l.forma_pagamento||'', Valor:Number(l.valor), Situação:l.pago?(Number(l.valor)>0?'Pago':'Sem custo'):'A receber', Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||'', Observações:l.obs||''}; });
+      'Nota em nome de':t?.nome||'', 'CPF do tomador':t?.documento||'', 'Forma de pagamento':l.forma_pagamento||'', Convênio:l.convenio||'', Carteirinha:l.convenio_carteirinha||'', Desconto:Number(l.desconto)||0, Valor:Number(l.valor), Situação:l.pago?(Number(l.valor)>0?'Pago':'Sem custo'):'A receber', Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||'', Observações:l.obs||''}; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Consultas');
   XLSX.writeFile(wb, 'Consultas.xlsx');
 };
@@ -155,7 +165,7 @@ window.formConsulta = (id, pre={}) => {
   const ed = id ? byId(S.lanc,id) : null;
   // secretária: consulta de dia anterior fica só para consulta e emissão da nota
   const sec = !ehDono(), travada = sec && !!ed && ed.data < hoje() && !retroLib(), podeValor = !sec || pode('consultas','valor');
-  const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:false}, pre);
+  const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:false, convenio:'', convenio_carteirinha:'', desconto:null}, pre);
   const nfSis = ed && ed.nf_emitida && nfEmitidaPeloSistema(ed);
   const optPac = sel => '<option value="">Escolha o paciente</option>' + listaPacientes().filter(p=>p.ativo!==false||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.nascimento?' · '+idadeTxt(p.nascimento):''}</option>`).join('');
   const sitIni = ed ? (ed.pago ? (Number(ed.valor)>0?'pago':'zero') : 'aberto') : 'pago';
@@ -167,6 +177,10 @@ window.formConsulta = (id, pre={}) => {
     <div class="f s4"><span>Tipo de consulta</span><div class="cq-tipos" id="cqTipo">${Object.entries(TIPOS_CONS).map(([k,t])=>`<button type="button" class="cq-tipo${l.consulta_tipo===k?' on':''}" data-t="${k}"><b>${t}</b><small data-p="${k}"></small></button>`).join('')}</div></div>
     <label class="f"><span>Atendimento</span><select id="cqAt">${Object.entries(ATEND).map(([k,t])=>`<option value="${k}">${t}</option>`).join('')}</select></label>
     <label class="f"><span>Valor (R$)</span><input id="cqValor" type="number" step="0.01" min="0" value="${l.valor}"></label>
+    <div class="s4 hidden" id="cqConvW" style="margin:-2px 0 4px"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer;font-size:14px"><input type="checkbox" id="cqConv" ${Number(l.desconto)>0?'checked':''}> Paciente tem outro convênio (desconto${podeValor?'':' de até '+brl(DESC_CONV_MAX)})</label></div>
+    <label class="f s2 hidden cq-conv"><span>Convênio</span><input id="cqConvNome" list="cqConvLista" value="${esc(l.convenio||'')}" placeholder="Ex.: Unimed"><datalist id="cqConvLista">${CONVENIOS.map(c=>`<option value="${c}">`).join('')}</datalist></label>
+    <label class="f hidden cq-conv"><span>Nº da carteirinha</span><input id="cqConvCart" inputmode="numeric" value="${esc(l.convenio_carteirinha||'')}" placeholder="Só os números"></label>
+    <label class="f hidden cq-conv"><span>Desconto (R$)</span><input id="cqConvDesc" type="number" step="0.01" min="0" ${podeValor?'':'max="'+DESC_CONV_MAX+'"'} value="${Number(l.desconto)>0?Number(l.desconto).toFixed(2):(podeValor?'':DESC_CONV_MAX.toFixed(2))}"></label>
     <label class="f"><span>Situação</span><select id="cqSit"><option value="pago">Paga</option><option value="zero">Sem custo</option>${ed&&!ed.pago?'<option value="aberto">A receber</option>':''}</select></label>
     <label class="f" id="cqFormaW"><span>Forma de pagamento</span><select id="cqForma">${FORMAS_CONS.concat(l.forma_pagamento&&!FORMAS_CONS.includes(l.forma_pagamento)?[l.forma_pagamento]:[]).map(f=>`<option ${l.forma_pagamento===f?'selected':''}>${f}</option>`).join('')}</select></label>
     <div class="s4 cq-aviso" id="cqAviso"></div>
@@ -185,6 +199,9 @@ window.formConsulta = (id, pre={}) => {
   $('#cqAt').value = l.atendimento || 'particular';
   const pac = () => byId(S.clientes, $('#cqPac').value);
   const at = () => $('#cqAt').value;
+  const convDisp = () => !nfSis && tipo && !['retorno','cortesia'].includes(tipo) && at()==='particular' && (precoTabela(tipo,'particular')||0) > 0;
+  const convOn = () => convDisp() && $('#cqConv').checked;
+  const convDesc = () => { let d = Number($('#cqConvDesc').value)||0; if(!podeValor) d = Math.min(d, DESC_CONV_MAX); return Math.max(0, d); };
   const pintaPrecos = () => document.querySelectorAll('#cqTipo small[data-p]').forEach(s => { const k=s.dataset.p, v=precoTabela(k, at());
     s.textContent = k==='cortesia' ? 'sem custo' : k==='retorno' ? `grátis até ${prazoRetorno()} dias` : (v!=null ? brl(v) : 'sem preço na tabela'); });
   const pintaTom = () => { const p=pac(), atual=$('#cqTom').value || l.tomador_id || '';
@@ -200,11 +217,13 @@ window.formConsulta = (id, pre={}) => {
     if(tipo==='retorno' && p){ const u=ultimaCobrada(p.id, data, ed?.id);
       if(u && diasEntreD(u.data, data) <= prazoRetorno()){ preco=0; msg=`Retorno dentro de ${prazoRetorno()} dias da consulta de ${fdata(u.data)}: sem custo.`; }
       else msg = u ? `<span class="neg">Fora do prazo: a última consulta cobrada foi em ${fdata(u.data)} (${diasEntreD(u.data,data)} dias). Confira se o retorno deve ser cobrado.</span>` : '<span class="neg">Este paciente não tem consulta cobrada antes. Confira o tipo.</span>'; }
+    if(preco!==null && convOn()){ const d=convDesc(); preco = Math.max(0, preco - d); if(d>0) msg += (msg?' ':'') + `Desconto de ${brl(d)} por outro convênio.`; }
     if(preco===null && !['retorno','cortesia'].includes(tipo)) msg += (msg?' ':'') + 'Sem valor na tabela de preços: digite o valor.';
     av.innerHTML = msg;
     if(!valorManual && preco!==null){ $('#cqValor').value = preco.toFixed(2); $('#cqSit').value = preco===0 ? 'zero' : ($('#cqSit').value==='zero'?'pago':$('#cqSit').value); }
     ajusta(); };
   const ajusta = () => { const cort = tipo==='cortesia', trava = !!nfSis;
+    $('#cqConvW').classList.toggle('hidden', !convDisp()); document.querySelectorAll('.cq-conv').forEach(x=>x.classList.toggle('hidden', !convOn()));
     if(cort){ $('#cqValor').value='0.00'; $('#cqSit').value='zero'; }
     $('#cqValor').disabled = cort || trava || (!podeValor && tipo && precoTabela(tipo, at())!=null && tipo!=='retorno');
     if(!podeValor) [...$('#cqSit').options].forEach(o=>{ if(o.value==='zero') o.disabled = !['retorno','cortesia'].includes(tipo); });
@@ -220,6 +239,10 @@ window.formConsulta = (id, pre={}) => {
     $('#cqTomW').classList.toggle('hidden', !temValor || !['agora','sis'].includes(nf)); };
   $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b || nfSis || travada) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
   $('#cqAt').onchange = () => { pintaPrecos(); valorManual=false; sugerir(); };
+  $('#cqConv').onchange = () => { if($('#cqConv').checked && !$('#cqConvCart').value.trim()){ const p=pac(), u=p && consultas().filter(x=>x.cliente_id===p.id && x.convenio && x.id!==ed?.id).sort((a,b)=>b.data.localeCompare(a.data))[0];
+      if(u){ $('#cqConvNome').value=u.convenio; $('#cqConvCart').value=u.convenio_carteirinha||''; } }
+    valorManual=false; sugerir(); if($('#cqConv').checked && !$('#cqConvNome').value) $('#cqConvNome').focus(); };
+  $('#cqConvDesc').oninput = () => { if(!podeValor && Number($('#cqConvDesc').value) > DESC_CONV_MAX) $('#cqConvDesc').value = DESC_CONV_MAX.toFixed(2); valorManual=false; sugerir(); };
   $('#cqPac').onchange = () => { pintaPrecos(); $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=false; sugerir(); };
   $('#cqData').onchange = sugerir;
   $('#cqValor').oninput = () => { valorManual=true; if(Number($('#cqValor').value)>0 && $('#cqSit').value==='zero') $('#cqSit').value='pago'; ajusta(); };
@@ -232,7 +255,7 @@ window.formConsulta = (id, pre={}) => {
         sb.from('clientes').update({responsaveis_extra:ex}).eq('id',p.id).then(()=>{ p.responsaveis_extra=ex; }); }
       formConsulta(id, {...est, tomador_id:novo.id}); }); };
   $('#cqPacNovo').onclick = () => { const est=lerForm(); formPaciente(null, novo => formConsulta(id, {...est, cliente_id:novo.id, tomador_id:''})); };
-  function lerForm(){ return {cliente_id:$('#cqPac').value, data:$('#cqData').value, consulta_tipo:tipo, atendimento:at(), valor:$('#cqValor').value, forma_pagamento:$('#cqForma').value, obs:$('#cqObs').value, declarado:$('#cqDecl').value==='sim', tomador_id:$('#cqTom').value==='__outro'?'':$('#cqTom').value}; }
+  function lerForm(){ return {cliente_id:$('#cqPac').value, data:$('#cqData').value, consulta_tipo:tipo, atendimento:at(), valor:$('#cqValor').value, forma_pagamento:$('#cqForma').value, obs:$('#cqObs').value, declarado:$('#cqDecl').value==='sim', tomador_id:$('#cqTom').value==='__outro'?'':$('#cqTom').value, convenio:$('#cqConv').checked?$('#cqConvNome').value:'', convenio_carteirinha:$('#cqConv').checked?$('#cqConvCart').value:'', desconto:$('#cqConv').checked?($('#cqConvDesc').value||null):null}; }
   pintaPrecos(); pintaTom(); if(ed) ajusta(); else sugerir();
   if(sec && !ed && !retroLib()) $('#cqData').min = hoje();
   if(travada){ document.querySelectorAll('#modalBox input, #modalBox select').forEach(x=>x.disabled=true); $('#cqOk').classList.add('hidden'); if($('#cqDel')) $('#cqDel').classList.add('hidden');
@@ -252,15 +275,26 @@ window.formConsulta = (id, pre={}) => {
     if(decl && nf==='fora' && !$('#cqNfNum').value.trim()){ $('#cqErr').textContent='Informe o número da nota já emitida.'; $('#cqNfNum').focus(); return; }
     if(decl && nf==='fora'){ const n=$('#cqNfNum').value.trim().replace(/^0+/,''), dup=consultas().find(x=>x.id!==ed?.id && x.nf_emitida && String(x.nf_numero||'').replace(/^0+/,'')===n);
       if(dup){ $('#cqErr').textContent=`A nota nº ${n} já está ligada à consulta de ${fdata(dup.data)} (${nomeCliPuro(dup.cliente_id)}).`; return; } }
+    let conv = null;
+    if(convOn()){ const nome=$('#cqConvNome').value.trim(), cart=$('#cqConvCart').value.replace(/\D/g,''), d=Number($('#cqConvDesc').value)||0;
+      if(!nome){ $('#cqErr').textContent='Informe o convênio do paciente.'; $('#cqConvNome').focus(); return; }
+      const erroCart = validaCarteirinha(cart);
+      if(erroCart){ $('#cqErr').textContent=erroCart; $('#cqConvCart').focus(); return; }
+      if(!(d>0)){ $('#cqErr').textContent='Informe o valor do desconto.'; $('#cqConvDesc').focus(); return; }
+      if(!podeValor && d>DESC_CONV_MAX){ $('#cqErr').textContent=`O desconto por convênio é de no máximo ${brl(DESC_CONV_MAX)}.`; return; }
+      const outro = consultas().find(x=>x.id!==ed?.id && x.convenio_carteirinha===cart && x.cliente_id!==p.id);
+      if(outro){ $('#cqErr').textContent=`Esta carteirinha já foi usada para outro paciente (${nomeCliPuro(outro.cliente_id)}). Confira o número.`; $('#cqConvCart').focus(); return; }
+      conv = {convenio:nome, convenio_carteirinha:cart, desconto:d}; }
     const tom = $('#cqTom').value && $('#cqTom').value!=='__outro' ? $('#cqTom').value : null;
     const cat = S.categorias.find(c=>c.escopo==='escritorio' && c.tipo==='receita' && /consulta/i.test(c.nome));
     const pago = s!=='aberto';
     const row = {escopo:'escritorio', tipo:'receita', descricao:TIPOS_CONS[tipo]+' · '+p.nome, valor:v, data, vencimento:data, pago,
       data_pagamento: pago ? (ed?.data_pagamento || data) : null, categoria_id: cat?.id || null, cliente_id:p.id, tomador_id:tom,
       forma_pagamento: s==='pago' ? $('#cqForma').value : (s==='zero' ? null : (ed?.forma_pagamento||null)), declarado: decl,
-      consulta_tipo:tipo, consulta_hora:null, atendimento: at(), obs: $('#cqObs').value.trim() || null};
+      consulta_tipo:tipo, consulta_hora:null, atendimento: at(), obs: $('#cqObs').value.trim() || null,
+      convenio: conv?.convenio||null, convenio_carteirinha: conv?.convenio_carteirinha||null, desconto: conv?.desconto||null};
     if(!nfSis){ row.nf_emitida = decl && nf==='fora'; row.nf_numero = row.nf_emitida ? $('#cqNfNum').value.trim() : null; }
-    if(nfSis){ ['valor','cliente_id','tomador_id','descricao','consulta_tipo','declarado'].forEach(k=>delete row[k]); }
+    if(nfSis){ ['valor','cliente_id','tomador_id','descricao','consulta_tipo','declarado','convenio','convenio_carteirinha','desconto'].forEach(k=>delete row[k]); }
     $('#cqOk').disabled = true;
     let salvo;
     try{ if(ed){ await q(sb.from('lancamentos').update(row).eq('id',ed.id)); Object.assign(ed,row); salvo=ed; }
@@ -323,7 +357,7 @@ VIEWS.paciente = () => {
   const c = byId(S.clientes, S.cliAtual); if(!c){ S.view='pacientes'; return render(); }
   const campo = (r,v) => v ? `<div class="list-item"><span class="muted" style="width:150px">${r}</span><span class="grow">${v}</span></div>` : '';
   const end = c.endereco || montarEndereco(c);
-  const linhaCons = l => `<div class="list-item" style="cursor:pointer" onclick="formConsulta('${l.id}')"><span class="grow">${fdata(l.data)} · ${TIPOS_CONS[l.consulta_tipo]}${!ehPaciente(c)?' <span class="muted">· '+esc(nomeCliPuro(l.cliente_id))+'</span>':''}<br><span class="muted" style="font-size:12px">${ATEND[l.atendimento||'particular']}${l.forma_pagamento?' · '+esc(l.forma_pagamento):''}${tomadorDe(l)?' · nota: '+esc(tomadorDe(l).nome):''}</span></span><b>${brl(l.valor)}</b> ${pillSit(l)} ${pillNf(l)}</div>`;
+  const linhaCons = l => `<div class="list-item" style="cursor:pointer" onclick="formConsulta('${l.id}')"><span class="grow">${fdata(l.data)} · ${TIPOS_CONS[l.consulta_tipo]}${!ehPaciente(c)?' <span class="muted">· '+esc(nomeCliPuro(l.cliente_id))+'</span>':''}<br><span class="muted" style="font-size:12px">${ATEND[l.atendimento||'particular']}${convTxt(l)}${l.forma_pagamento?' · '+esc(l.forma_pagamento):''}${tomadorDe(l)?' · nota: '+esc(tomadorDe(l).nome):''}</span></span><b>${brl(l.valor)}</b> ${pillSit(l)} ${pillNf(l)}</div>`;
   if(ehPaciente(c)){
     const rs = respsDoPac(c), L = consDoPac(c.id), sum = a=>a.reduce((s,l)=>s+Number(l.valor),0);
     $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="S.view='pacientes';render()">‹ Pacientes</button><span class="grow"></span>
@@ -635,7 +669,7 @@ VIEWS.relatorios = () => {
   <div class="card" style="margin-top:14px;padding:0"><div style="padding:16px 18px 0" class="row"><h3 class="grow">Todas as consultas (${L.length})</h3>
     <select class="no-print" onchange="RQ.ordem=this.value;VIEWS.relatorios()" style="padding:5px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:12px">${[['data','Ordenar por data'],['valor','Por valor'],['paciente','Por paciente']].map(([v,t])=>`<option value="${v}" ${RQ.ordem===v?'selected':''}>${t}</option>`).join('')}</select></div>
   <div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>Data</th><th>Paciente</th><th>Tipo</th><th>Atendimento</th><th>Nota em nome de</th><th>Pagamento</th><th>Declarado</th><th class="num">Valor</th><th>Nota</th></tr></thead><tbody>
-  ${L2.map(l=>{ const t=tomadorDe(l); return `<tr style="cursor:pointer" onclick="formConsulta('${l.id}')"><td>${fdata(l.data)}</td><td>${esc(nomeCliPuro(l.cliente_id))}</td><td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}</td><td>${esc(t?.nome||'')}</td><td>${esc(Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo')}</td><td>${l.declarado?'Sim':'Não'}</td><td class="num">${brl(l.valor)}</td><td>${pillNf(l)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta com esses filtros.</td></tr>'}
+  ${L2.map(l=>{ const t=tomadorDe(l); return `<tr style="cursor:pointer" onclick="formConsulta('${l.id}')"><td>${fdata(l.data)}</td><td>${esc(nomeCliPuro(l.cliente_id))}</td><td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}${convTxt(l)}</td><td>${esc(t?.nome||'')}</td><td>${esc(Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo')}</td><td>${l.declarado?'Sim':'Não'}</td><td class="num">${brl(l.valor)}</td><td>${pillNf(l)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta com esses filtros.</td></tr>'}
   </tbody></table></div></div>`;
   window._relCons = {L:L2, de, ate};
   // gráfico mês a mês: faturamento (barras) e nº de consultas (linha)
@@ -654,7 +688,7 @@ VIEWS.relatorios = () => {
 window.exportarRelCons = () => { const {L,de,ate} = window._relCons||{L:[]}; const wb=XLSX.utils.book_new();
   const t=$('#tblRcAgr'); if(t) XLSX.utils.book_append_sheet(wb, XLSX.utils.table_to_sheet(t,{raw:false}), 'Por '+AGR_C[RQ.agrupar].slice(0,24));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(L.map(l=>{ const p=byId(S.clientes,l.cliente_id), tm=tomadorDe(l);
-    return {Data:fdata(l.data), Paciente:p?.nome||'', Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'], 'Nota em nome de':tm?.nome||'', 'CPF do tomador':tm?.documento||'', 'Forma de pagamento':Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo', Valor:Number(l.valor), Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||''}; })), 'Consultas');
+    return {Data:fdata(l.data), Paciente:p?.nome||'', Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'], 'Nota em nome de':tm?.nome||'', 'CPF do tomador':tm?.documento||'', 'Forma de pagamento':Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo', Convênio:l.convenio||'', Carteirinha:l.convenio_carteirinha||'', Desconto:Number(l.desconto)||0, Valor:Number(l.valor), Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||''}; })), 'Consultas');
   XLSX.writeFile(wb, `relatorio_consultas_${de}_a_${ate}.xlsx`); };
 
 /* painel: só indicadores de consultório, nada de despesas, contas ou cartões */
