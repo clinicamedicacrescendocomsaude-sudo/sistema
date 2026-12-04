@@ -697,9 +697,13 @@ window.verExcluidas = async () => {
   S.nExcluidas = (data||[]).length;
   abrirModal(`<h3>Consultas excluídas pela secretária</h3>
   <p class="muted" style="margin-top:-6px;font-size:13px">Só para consulta: não entram em consultas, totais, painel nem relatórios.</p>
-  <div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Excluída em</th><th>Por</th><th>Consulta</th><th>Paciente</th><th class="num">Valor</th><th>Motivo</th></tr></thead><tbody>
+  <div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Excluída em</th><th>Por</th><th>Consulta</th><th>Paciente</th><th class="num">Valor</th><th>Motivo</th><th></th></tr></thead><tbody>
   ${(data||[]).map(x=>`<tr><td>${new Date(x.excluida_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td>${esc(x.excluida_por_nome||'')}</td>
-    <td>${fdata(x.data)}<br><span class="muted" style="font-size:12px">${TIPOS_CONS[x.tipo]||esc(x.tipo||'')} · ${ATEND[x.atendimento||'particular']||''}</span></td><td>${esc(x.paciente||'')}</td><td class="num">${brl(x.valor||0)}</td><td>${esc(x.motivo)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nenhuma consulta excluída pela secretária.</td></tr>'}
+    <td>${fdata(x.data)}<br><span class="muted" style="font-size:12px">${TIPOS_CONS[x.tipo]||esc(x.tipo||'')} · ${ATEND[x.atendimento||'particular']||''}</span></td><td>${esc(x.paciente||'')}</td><td class="num">${brl(x.valor||0)}</td><td>${esc(x.motivo)}</td><td class="num"><button class="btn sm danger" onclick="apagarExcluida('${x.id}')">Apagar</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nenhuma consulta excluída pela secretária.</td></tr>'}
   </tbody></table></div>
-  <div class="modal-actions"><button class="btn pri" onclick="fecharModal()">Fechar</button></div>`, {largo:true});
+  <div class="modal-actions">${(data||[]).length?'<button class="btn danger" style="margin-right:auto" onclick="apagarExcluida()">Apagar todos</button>':''}<button class="btn pri" onclick="fecharModal()">Fechar</button></div>`, {largo:true});
 };
+window.apagarExcluida = id => confirmar(id ? 'Apagar este registro de consulta excluída? Não dá para desfazer.' : 'Apagar todos os registros de consultas excluídas? Não dá para desfazer.', async () => {
+  const r = id ? await sb.from('consultas_excluidas').delete().eq('id', id).select('id') : await sb.from('consultas_excluidas').delete().not('id','is',null).select('id');
+  if(r.error){ toast(r.error.message); return; }
+  toast((r.data||[]).length + ' registro(s) apagado(s).'); S.nExcluidas = Math.max(0,(S.nExcluidas||0)-(r.data||[]).length); render(); setTimeout(verExcluidas, 50); });
