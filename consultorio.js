@@ -549,14 +549,14 @@ VIEWS.usuarios = () => {
   <div class="card" style="margin-bottom:14px"><h3>Como funciona</h3>
     <p style="margin:0 0 6px">Cadastre o nome e o e-mail da pessoa e marque as permissões. Ela recebe um convite por e-mail para criar a senha.</p>
     <p class="muted" style="margin:0;font-size:13px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, registrar consulta com data passada (salvo autorização temporária, no cadastro da usuária), cancelar nota fiscal, mudar a tabela de preços, buscar notas do portal e cadastrar usuários.</p></div>
-  <div class="card" style="margin-bottom:14px"><div class="row" style="gap:8px;flex-wrap:wrap"><b>Saída automática por inatividade</b>
-    <span class="muted">a usuária é desconectada depois de</span><input id="cfgInat" type="number" min="1" step="1" value="${tempoInatividade()}" style="width:70px;padding:4px 8px">
-    <span class="muted">minutos sem usar o sistema</span><button class="btn sm pri" onclick="salvarInatividade()">Salvar</button></div>
-    <p class="muted" style="margin:6px 0 0;font-size:12.5px">Vale para todas as usuárias (recepção). A sua conta não sai sozinha.</p></div>
+  <div class="card" style="margin-bottom:14px"><div class="row" style="gap:8px;flex-wrap:wrap"><b>Sua conta: saída automática por inatividade</b>
+    <span class="muted">sair depois de</span><input id="cfgInat" type="number" min="0" step="1" value="${Number(S.cfgCons?.inatividade_dono_min)||0}" style="width:70px;padding:4px 8px">
+    <span class="muted">minutos sem usar (0 = nunca)</span><button class="btn sm pri" onclick="salvarInatividade()">Salvar</button></div>
+    <p class="muted" style="margin:6px 0 0;font-size:12.5px">O tempo de cada usuária (secretária) é definido no cadastro dela, em Editar.</p></div>
   <div class="card" style="padding:0"><table><thead><tr><th>Usuário</th><th>Situação</th><th>Permissões</th><th></th></tr></thead><tbody>
   ${(S.membros||[]).map(m=>`<tr><td><b>${esc(m.nome)}</b><br><span class="muted">${esc(m.email)}</span></td>
     <td>${!m.ativo?'<span class="pill neu">Bloqueado</span>':m.user_id?'<span class="pill ok">Ativo</span>':'<span class="pill wait">Convite enviado</span>'}</td>
-    <td class="muted" style="font-size:12.5px">${esc(resumoPerm(m.permissoes))}${(()=>{ const t=m.permissoes?.consultas?.retro_ate; return t && new Date(t)>new Date() ? '<br><b style="color:#9a5b00">Dias anteriores liberados até '+new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'</b>' : ''; })()}</td><td class="num"><button class="btn sm" onclick="formMembro('${m.id}')">Editar</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nenhum usuário além de você.</td></tr>'}
+    <td class="muted" style="font-size:12.5px">${esc(resumoPerm(m.permissoes))}<br>Sai após ${Math.max(1,Number(m.permissoes?.inatividade_min)||1)} min sem uso${(()=>{ const t=m.permissoes?.consultas?.retro_ate; return t && new Date(t)>new Date() ? '<br><b style="color:#9a5b00">Dias anteriores liberados até '+new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'</b>' : ''; })()}</td><td class="num"><button class="btn sm" onclick="formMembro('${m.id}')">Editar</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nenhum usuário além de você.</td></tr>'}
   </tbody></table></div>`;
 };
 /* Usuários: link no rodapé do menu, logo acima de Sair (só a titular) */
@@ -713,18 +713,20 @@ window.apagarExcluida = id => confirmar(id ? 'Apagar este registro de consulta e
   toast((r.data||[]).length + ' registro(s) apagado(s).'); S.nExcluidas = Math.max(0,(S.nExcluidas||0)-(r.data||[]).length); render(); setTimeout(verExcluidas, 50); });
 
 /* saída automática por inatividade (usuárias; a titular não sai sozinha). Tempo em escritorio.config.inatividade_min */
-const tempoInatividade = () => Math.max(1, Number(S.cfgCons?.inatividade_min) || 1);
+// minutos sem uso até sair: titular pela configuração dela (0 = nunca); usuária pelo próprio cadastro
+const tempoInatividade = () => ehDono() ? (Number(S.cfgCons?.inatividade_dono_min) || 0) : Math.max(1, Number(S.membro?.permissoes?.inatividade_min) || 1);
 window.salvarInatividade = async () => { const n = Math.floor(Number($('#cfgInat').value));
-  if(!(n >= 1)){ toast('Informe os minutos (1 ou mais).'); return; }
-  const config = {...(S.cfgCons||{}), inatividade_min: n};
+  if(!(n >= 0)){ toast('Informe os minutos (0 para nunca sair).'); return; }
+  const config = {...(S.cfgCons||{}), inatividade_dono_min: n};
   const r = await sb.from('escritorio').update({config}).eq('id',1).select();
   if(r.error || !r.data?.length){ toast('Não foi possível salvar: '+(r.error?.message||'sem permissão')); return; }
-  S.cfgCons = config; toast('Saída automática: '+n+' minuto'+(n>1?'s':'')+' sem uso.'); };
+  S.cfgCons = config; toast(n ? 'Sua conta sai sozinha depois de '+n+' minuto'+(n>1?'s':'')+' sem uso.' : 'Sua conta não sai sozinha.'); };
 (() => { let ultimo = Date.now();
   ['mousemove','mousedown','keydown','touchstart','scroll','wheel'].forEach(ev => addEventListener(ev, () => { ultimo = Date.now(); }, {passive:true, capture:true}));
   setInterval(async () => {
-    if(!S.user || !S.membro || ehDono()){ ultimo = Date.now(); return; }
-    if(Date.now() - ultimo < tempoInatividade()*60000) return;
+    const min = S.user ? tempoInatividade() : 0;
+    if(!min){ ultimo = Date.now(); return; }
+    if(Date.now() - ultimo < min*60000) return;
     ultimo = Date.now();
     try{ sessionStorage.setItem('saiuInatividade','1'); }catch(e){}
     await sb.auth.signOut({scope:'local'}); location.reload();
