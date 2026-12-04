@@ -211,7 +211,9 @@ async function emitir(dono: string, body: any, titular = false) {
   }
   // no cartão a nota sai pelo preço cheio cobrado do cliente (a taxa da máquina é despesa do escritório)
   const valorNota = /cart/i.test(l.forma_pagamento || "") && l.valor_original != null && Number(l.valor_original) > Number(l.valor) ? Number(l.valor_original) : Number(l.valor);
-  const descricao = String(body.descricao || "").trim();
+  let descricao = String(body.descricao || "").trim();
+  // consulta: o texto padrão é só "Consulta médica pediátrica" (sem data e sem nome do paciente), mesmo vindo de uma tela antiga em cache
+  if (l.consulta_tipo && /realizada em \d{2}\/\d{2}\/\d{4}|Paciente:/i.test(descricao)) descricao = "Consulta médica pediátrica";
   if (!descricao) throw new Error("Informe a descrição do serviço.");
   // consulta: a competência é sempre a data da consulta (uma nota por consulta)
   const competencia = l.consulta_tipo ? l.data : /^\d{4}-\d{2}-\d{2}$/.test(body.competencia || "") ? body.competencia : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
