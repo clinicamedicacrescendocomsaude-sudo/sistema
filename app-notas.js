@@ -84,7 +84,11 @@ function pintarNotas(){
     if(x.e && x.e.nfse_xml) bts.push(`<button class="btn sm" onclick="baixarDanfse('${l.id}')">Baixar NF</button>`);
     else if(x.origem==='fora') bts.push(`<span class="muted" style="font-size:11px;margin-right:4px" title="Nota emitida no portal do governo. Use o botão Buscar notas do portal para trazer o arquivo dela.">sem arquivo</span>`);
     if(x.sit==='pendente' && (ehDono()||pode('consultas','registrar'))) bts.push(`<button class="btn sm pri" onclick="emitirNfse('${l.id}')">Emitir</button>`);
-    bts.push(`<button class="btn sm" onclick="formLanc('${l.id}')">Lançamento</button>`);
+    if(x.sit==='emitida' && x.e && x.e.status==='emitida' && ehDono()){
+      if(['solicitado','enviado'].includes(x.e.cancel_status)) bts.push(`<span class="muted" style="font-size:11px;margin-right:4px">cancelando...</span>`);
+      else bts.push(`<button class="btn sm danger" onclick="cancelarNfse('${l.id}')">Cancelar nota</button>`);
+    }
+    bts.push(`<button class="btn sm" onclick="formLanc('${l.id}')">${l.consulta_tipo?'Consulta':'Lançamento'}</button>`);
     return bts.join(' ');
   };
   const origem = x => x.origem==='teste' ? ' <span class="pill neu" title="Nota de teste do governo, sem valor">teste</span>'
