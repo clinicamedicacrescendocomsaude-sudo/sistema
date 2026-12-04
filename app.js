@@ -31,7 +31,7 @@ const ORIGENS = ['Indicação de paciente','Indicação de médico ou profission
 const fcep = v => { const d=dig(v); return d.length===8 ? d.replace(/(\d{5})(\d{3})/,'$1-$2') : (v||''); };
 const wa = v => { const d=dig(v); return d.length>=10 ? 'https://wa.me/55'+d : ''; };
 
-const S = { user:null, titular:false, view:'painel', mes:hoje().slice(0,7), cfg:null, resp:[], busca:'' };
+const S = { user:null, titular:false, view:'painel', mes:hoje().slice(0,7), cfg:null, resp:[], busca:'', cache:{} };
 
 /* ---------------- camada de dados ---------------- */
 const api = DEMO ? demoApi() : {
@@ -230,14 +230,6 @@ function acoesNota(n){
   if(['solicitada','enviada'].includes(n.status)) b.push(`<button class="btn sm" onclick="acompanhar('${n.id}')">Acompanhar</button>`);
   return b.join(' ');
 }
-async function vNotas(v){
-  const notas=await api.notas(S.mes+'-01',fimMes(S.mes));
-  $('#topExtra').innerHTML=`<div class="periodo"><button onclick="mudaMes(-1)" aria-label="Mês anterior">‹</button><span>${nomeMes(S.mes)}</span><button onclick="mudaMes(1)" aria-label="Próximo mês">›</button></div>`;
-  const q=S.busca.toLowerCase(); const filtradas=notas.filter(n=>!q||[n.toma_nome,n.paciente_nome,n.numero,fcpf(n.toma_doc)].join(' ').toLowerCase().includes(q));
-  v.innerHTML=faixaTeste()+`<div class="barra"><input class="busca" id="bNotas" placeholder="Buscar por responsável, paciente, CPF ou número" value="${esc(S.busca)}"><button class="btn peach" onclick="emitirNota()">+ Emitir nota</button></div>
-  <div class="card">${tabelaNotas(filtradas)}</div>`;
-  const b=$('#bNotas'); b.oninput=()=>{ S.busca=b.value; clearTimeout(b._t); b._t=setTimeout(()=>{ const p=b.selectionStart; vNotas(v).then(()=>{ const nb=$('#bNotas'); nb.focus(); nb.setSelectionRange(p,p); }); },250); };
-}
 window.mudaMes=d=>{ S.mes=addMes(S.mes,d); render(); };
 window.verErro=async id=>{ const n=await api.nota(id);
   abrirModal(`<h3>Nota recusada (DPS ${n.ndps})</h3><p class="muted" style="margin-top:0">O governo devolveu esta mensagem:</p><div class="aviso" style="white-space:pre-wrap">${esc(n.erro||'Sem descrição.')}</div>
@@ -342,42 +334,138 @@ window.cancelarNota=async id=>{ const n=await api.nota(id);
     }catch(e){ $('#ncProg').textContent=''; $('#ncErr').textContent=e.message; $('#ncOk').disabled=false; } };
 };
 
+/* ---------------- filtros (mesmo modelo do sistema do escritório) ---------------- */
+const lsG=(k,d)=>{ try{ const v=localStorage.getItem(k); return v==null?d:v; }catch(e){ return d; } };
+const lsS=(k,v)=>{ try{ localStorage.setItem(k,v); }catch(e){} };
+const fvKey=k=>(matchMedia('(max-width:700px)').matches?'cons_fvm_':'cons_fv_')+k;
+const filtVis=k=>lsG(fvKey(k), matchMedia('(max-width:700px)').matches?'0':'1')!=='0';
+function caixaFiltros(k, html, n=0){ const v=filtVis(k);
+  return `<div class="no-print" style="margin-bottom:10px"><button class="btn sm" onclick="togFiltros('${k}',this)" data-n="${n}">${v?'▴ Esconder filtros':'▾ Mostrar filtros'}${n?` · ${n} ativo${n>1?'s':''}`:''}</button></div><div id="fbox-${k}" class="${v?'':'hidden'}">${html}</div>`; }
+window.togFiltros=(k,b)=>{ const v=!filtVis(k); lsS(fvKey(k), v?'1':'0'); document.getElementById('fbox-'+k)?.classList.toggle('hidden',!v); const n=+b.dataset.n; b.textContent=(v?'▴ Esconder filtros':'▾ Mostrar filtros')+(n?` · ${n} ativo${n>1?'s':''}`:''); };
+const FILT={}, FILT0={}, PINTA={};
+function defFiltro(ctx, padrao){ FILT0[ctx]=padrao; FILT[ctx]=JSON.parse(JSON.stringify(padrao)); }
+function nAtivos(ctx, ignorar=['busca','ordem','preset','de','ate']){ const P=FILT0[ctx], F=FILT[ctx]; return Object.keys(P).filter(k=>!ignorar.includes(k)&&JSON.stringify(F[k])!==JSON.stringify(P[k])).length; }
+let fTimer;
+function fAtualizar(ctx, recarregar){ clearTimeout(fTimer); fTimer=setTimeout(async()=>{
+  const abertos=[...document.querySelectorAll('details.ms')].map(d=>d.open), foco=document.activeElement, fid=foco?.dataset?.fid, pos=foco?.selectionStart;
+  if(recarregar||!PINTA[ctx]) await render(); else PINTA[ctx]();
+  document.querySelectorAll('details.ms').forEach((d,i)=>{ if(abertos[i]) d.open=true; });
+  if(fid){ const n=document.querySelector(`[data-fid="${fid}"]`); if(n){ n.focus(); try{ n.setSelectionRange(pos,pos); }catch(e){} } }
+},200); }
+window.fSet=(ctx,k,v)=>{ const F=FILT[ctx]; F[k]=v; if(k==='de'||k==='ate') F.preset='pers'; fAtualizar(ctx, ['preset','de','ate'].includes(k)); };
+window.fLimpar=ctx=>{ const b=FILT[ctx].busca; FILT[ctx]=JSON.parse(JSON.stringify(FILT0[ctx])); FILT[ctx].busca=b; fAtualizar(ctx,true); };
+window.msToggle=(ctx,k,v,on)=>{ const F=FILT[ctx]; F[k]=on?[...new Set([...F[k],v])]:F[k].filter(x=>x!==v); fAtualizar(ctx); };
+window.msLimpar=(ctx,k)=>{ FILT[ctx][k]=[]; fAtualizar(ctx); };
+function multiSel(ctx, key, rotulo, opts){ const sel=FILT[ctx][key];
+  return `<details class="ms"><summary>${esc(rotulo)}${sel.length?` <b>(${sel.length})</b>`:''}</summary><div class="ms-box">
+    ${opts.length>6?`<input placeholder="Filtrar..." oninput="this.parentElement.querySelectorAll('label').forEach(x=>x.style.display=x.textContent.toLowerCase().includes(this.value.toLowerCase())?'':'none')">`:''}
+    ${opts.map(([v,t])=>`<label><input type="checkbox" value="${esc(v)}" ${sel.includes(v)?'checked':''} onchange="msToggle('${ctx}','${key}',this.value,this.checked)"> ${esc(t)}</label>`).join('')||'<span class="muted" style="font-size:13px">Nada para escolher.</span>'}
+    ${sel.length?`<button class="btn sm" style="margin-top:6px" onclick="msLimpar('${ctx}','${key}')">Limpar</button>`:''}</div></details>`; }
+function fSel(ctx, key, opts){ const F=FILT[ctx]; return `<select onchange="fSet('${ctx}','${key}',this.value)">${opts.map(([v,t])=>`<option value="${esc(v)}" ${String(F[key])===String(v)?'selected':''}>${esc(t)}</option>`).join('')}</select>`; }
+function fValor(ctx){ const F=FILT[ctx]; return `<span class="muted">Valor de</span><input type="number" step="0.01" min="0" data-fid="vmin-${ctx}" value="${F.vmin}" placeholder="mín." style="width:95px" onchange="fSet('${ctx}','vmin',this.value)"><span class="muted">a</span><input type="number" step="0.01" min="0" data-fid="vmax-${ctx}" value="${F.vmax}" placeholder="máx." style="width:95px" onchange="fSet('${ctx}','vmax',this.value)">`; }
+const noValor=(ctx,v)=>{ const F=FILT[ctx]; return (F.vmin===''||Number(v)>=Number(F.vmin))&&(F.vmax===''||Number(v)<=Number(F.vmax)); };
+const PRESETS=[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']];
+function periodo(ctx){ const F=FILT[ctx], m=S.mes, ini=n=>addMes(m,-n)+'-01';
+  const r={mes:[m+'-01',fimMes(m)],mesant:[addMes(m,-1)+'-01',fimMes(addMes(m,-1))],tri:[ini(2),fimMes(m)],sem:[ini(5),fimMes(m)],ano:[m.slice(0,4)+'-01-01',m.slice(0,4)+'-12-31'],'12m':[ini(11),fimMes(m)],tudo:['2000-01-01','2100-12-31']}[F.preset];
+  if(r) return r; return [F.de||m+'-01', F.ate||fimMes(m)]; }
+const textoPeriodo=ctx=>{ const F=FILT[ctx], [de,ate]=periodo(ctx); return F.preset==='mes'?nomeMes(S.mes):F.preset==='tudo'?'todo o período':fdata(de)+' a '+fdata(ate); };
+function periodoHtml(ctx){ const F=FILT[ctx], [de,ate]=periodo(ctx);
+  return `${fSel(ctx,'preset',PRESETS)}<input type="date" value="${de}" onchange="fSet('${ctx}','de',this.value)" title="De"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="fSet('${ctx}','ate',this.value)" title="Até">`; }
+function navMes(ctx){ $('#topExtra').innerHTML=['mes','mesant','tri','sem','ano','12m'].includes(FILT[ctx].preset)?`<div class="periodo no-print"><button onclick="mudaMes(-1)" aria-label="Mês anterior">‹</button><span>${nomeMes(S.mes)}</span><button onclick="mudaMes(1)" aria-label="Próximo mês">›</button></div>`:''; }
+function baixarCsv(nome, cab, linhas){ const c=x=>'"'+String(x??'').replace(/"/g,'""')+'"';
+  const t=[cab.map(c).join(';')].concat(linhas.map(l=>l.map(c).join(';')));
+  const blob=new Blob(['\ufeff'+t.join('\r\n')],{type:'text/csv;charset=utf-8'}); const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=nome+'.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
+const brlCsv=v=>Number(v||0).toFixed(2).replace('.',',');
+
+/* ---------------- notas fiscais ---------------- */
+defFiltro('notas',{preset:'mes',de:'',ate:'',sit:'todas',amb:'',clis:[],formas:[],vmin:'',vmax:'',ordem:'data_desc',busca:''});
+const sitNota=n=>n.cancel_status==='cancelada'?'cancelada':n.status==='emitida'?'emitida':n.status==='erro'?'erro':'processando';
+async function vNotas(v){
+  const [de,ate]=periodo('notas'); S.cache.notas=await api.notas(de,ate);
+  if(!S.resp.length) S.resp=await api.responsaveis().catch(()=>[]);
+  PINTA.notas=()=>pintaNotas(v); pintaNotas(v);
+}
+function pintaNotas(v){
+  const F=FILT.notas, todas=S.cache.notas||[]; navMes('notas');
+  const q=F.busca.toLowerCase().trim();
+  const base=todas.filter(n=>(!F.amb||n.ambiente===F.amb)&&(!F.clis.length||F.clis.includes(n.responsavel_id))&&(!F.formas.length||F.formas.includes(n.forma_pagamento||'∅'))&&noValor('notas',n.valor)
+    &&(!q||[n.numero,n.toma_nome,n.paciente_nome,fcpf(n.toma_doc),n.toma_doc,n.descricao].join(' ').toLowerCase().includes(q)));
+  const L=base.filter(n=>F.sit==='todas'||sitNota(n)===F.sit);
+  const ord={data_desc:(a,b)=>(b.competencia+b.created_at).localeCompare(a.competencia+a.created_at),data:(a,b)=>(a.competencia+a.created_at).localeCompare(b.competencia+b.created_at),numero:(a,b)=>Number(a.numero||0)-Number(b.numero||0),valor:(a,b)=>b.valor-a.valor,cliente:(a,b)=>(a.toma_nome||'').localeCompare(b.toma_nome||'')}[F.ordem];
+  L.sort(ord); window._notas=L;
+  const soma=s=>base.filter(n=>sitNota(n)===s).reduce((t,n)=>t+Number(n.valor),0), qtd=s=>base.filter(n=>sitNota(n)===s).length;
+  const clisOpt=[...new Map(todas.map(n=>[n.responsavel_id,n.toma_nome])).entries()].filter(([k])=>k).sort((a,b)=>(a[1]||'').localeCompare(b[1]||''));
+  const seg=(val,t)=>`<button class="${F.sit===val?'on':''}" onclick="fSet('notas','sit','${val}')">${t}</button>`;
+  v.innerHTML=faixaTeste()+caixaFiltros('notas',`<div class="card no-print" style="margin-bottom:14px">
+    <div class="filters" style="margin-bottom:8px">${periodoHtml('notas')}${fSel('notas','amb',[['','Produção e teste'],['producao','Só notas reais (produção)'],['restrita','Só notas de teste']])}</div>
+    <div class="filters" style="margin-bottom:8px">${multiSel('notas','clis','Clientes',clisOpt)}${multiSel('notas','formas','Forma de pagamento',PAGAMENTOS.map(p=>[p,p]).concat([['∅','Não informada']]))}${fValor('notas')}</div>
+    <div class="filters" style="margin-bottom:0"><span class="muted">Ordenar</span>${fSel('notas','ordem',[['data_desc','Mais recentes primeiro'],['data','Mais antigas primeiro'],['numero','Nº da nota'],['valor','Maior valor'],['cliente','Cliente (A-Z)']])}
+      <span class="grow"></span><button class="btn" onclick="fLimpar('notas')">Limpar filtros</button><button class="btn" onclick="exportarNotas()">Exportar planilha</button><button class="btn" onclick="window.print()">PDF / imprimir</button></div></div>`, nAtivos('notas',['busca','ordem','sit']))+`
+  <div class="filters">
+    <div class="seg">${seg('todas','Todas')}${seg('emitida','Emitidas')}${seg('processando','Em processamento')}${seg('erro','Recusadas')}${seg('cancelada','Canceladas')}</div>
+    <input data-fid="busca-notas" class="busca-f" placeholder="Buscar nº da nota, cliente, paciente, CPF ou descrição..." value="${esc(F.busca)}" oninput="FILT.notas.busca=this.value;fAtualizar('notas')">
+    <span class="grow"></span><button class="btn peach no-print" onclick="emitirNota()">+ Emitir nota</button></div>
+  <div class="kpis kpis3">
+    <div class="kpi"><div class="r">Notas emitidas</div><div class="v num">${brl(soma('emitida'))}</div><div class="sub">${qtd('emitida')} nota(s) · ${esc(textoPeriodo('notas'))}</div></div>
+    <div class="kpi"><div class="r">Canceladas</div><div class="v num">${brl(soma('cancelada'))}</div><div class="sub">${qtd('cancelada')} nota(s)</div></div>
+    <div class="kpi"><div class="r">Recusadas ou em processamento</div><div class="v num">${qtd('erro')+qtd('processando')}</div><div class="sub">${qtd('erro')} recusada(s) · ${qtd('processando')} em processamento</div></div>
+  </div>
+  <div class="card" style="padding:0">${tabelaNotas(L)}${L.length?`<div class="total-l"><span>Total (${L.length})</span><b class="num">${brl(L.reduce((t,n)=>t+Number(n.valor),0))}</b></div>`:''}</div>`;
+}
+window.exportarNotas=()=>{ const L=window._notas||[]; if(!L.length){ toast('Nenhuma nota na lista.'); return; }
+  baixarCsv('Notas '+hoje(),['Numero','Competencia','Tomador','CPF','Paciente','Forma de pagamento','Valor','Situacao','Chave de acesso','Ambiente'],
+    L.map(n=>[n.numero||'DPS '+n.ndps,fdata(n.competencia),n.toma_nome,fcpf(n.toma_doc),n.paciente_nome||'',n.forma_pagamento||'',brlCsv(n.valor),{emitida:'Emitida',cancelada:'Cancelada',erro:'Recusada',processando:'Em processamento'}[sitNota(n)],n.chave||'',n.ambiente==='restrita'?'Teste':'Producao'])); };
+
 /* ---------------- lançamentos (fluxo de caixa) ---------------- */
 const SITU = { pago:{entrada:'Recebido',saida:'Pago'}, pendente:{entrada:'A receber',saida:'A pagar'} };
 const somaL = (l,tipo,sit) => l.filter(x=>x.tipo===tipo&&(!sit||x.situacao===sit)).reduce((s,x)=>s+Number(x.valor),0);
+defFiltro('lanc',{preset:'mes',de:'',ate:'',tipo:'',sit:'',cats:[],clis:[],formas:[],origem:'',vmin:'',vmax:'',ordem:'data',busca:''});
 async function vLanc(v){
-  const [lanc,cats]=await Promise.all([api.lancamentos(S.mes+'-01',fimMes(S.mes)),api.categorias()]); S.cats=cats;
-  $('#topExtra').innerHTML=`<div class="periodo"><button onclick="mudaMes(-1)" aria-label="Mês anterior">‹</button><span>${nomeMes(S.mes)}</span><button onclick="mudaMes(1)" aria-label="Próximo mês">›</button></div>`;
-  const F=S.fl||(S.fl={tipo:'',sit:'',q:''});
-  const ent=somaL(lanc,'entrada','pago'), sai=somaL(lanc,'saida','pago'), arec=somaL(lanc,'entrada','pendente'), apag=somaL(lanc,'saida','pendente');
-  const q=F.q.toLowerCase();
-  const lista=lanc.filter(x=>(!F.tipo||x.tipo===F.tipo)&&(!F.sit||x.situacao===F.sit)&&(!q||[x.descricao,x.categorias?.nome,x.responsaveis?.nome,x.forma_pagamento].join(' ').toLowerCase().includes(q)));
-  window._lanc=lista;
-  // por categoria
-  const porCat=tipo=>{ const m={}; lanc.filter(x=>x.tipo===tipo).forEach(x=>{ const k=x.categorias?.nome||'Sem categoria'; m[k]=(m[k]||0)+Number(x.valor); });
+  const [de,ate]=periodo('lanc');
+  const [lanc,cats]=await Promise.all([api.lancamentos(de,ate),api.categorias()]); S.cats=cats; S.cache.lanc=lanc;
+  if(!S.resp.length) S.resp=await api.responsaveis().catch(()=>[]);
+  PINTA.lanc=()=>pintaLanc(v); pintaLanc(v);
+}
+function pintaLanc(v){
+  const F=FILT.lanc, lanc=S.cache.lanc||[], cats=S.cats||[]; navMes('lanc');
+  const q=F.busca.toLowerCase().trim(), h=hoje();
+  const L=lanc.filter(x=>(!F.tipo||x.tipo===F.tipo)
+    &&(!F.sit||(F.sit==='vencido'?(x.situacao==='pendente'&&x.data<h):x.situacao===F.sit))
+    &&(!F.cats.length||F.cats.includes(x.categoria_id||'∅'))&&(!F.clis.length||F.clis.includes(x.responsavel_id||'∅'))&&(!F.formas.length||F.formas.includes(x.forma_pagamento||'∅'))
+    &&(!F.origem||(F.origem==='nota'?!!x.nota_id:!x.nota_id))&&noValor('lanc',x.valor)
+    &&(!q||[x.descricao,x.categorias?.nome,x.responsaveis?.nome,x.forma_pagamento,x.observacoes].join(' ').toLowerCase().includes(q)));
+  L.sort({data:(a,b)=>a.data.localeCompare(b.data),data_desc:(a,b)=>b.data.localeCompare(a.data),valor:(a,b)=>b.valor-a.valor,desc:(a,b)=>a.descricao.localeCompare(b.descricao)}[F.ordem]);
+  window._lanc=L;
+  const ent=somaL(L,'entrada','pago'), sai=somaL(L,'saida','pago'), arec=somaL(L,'entrada','pendente'), apag=somaL(L,'saida','pendente');
+  const venc=L.filter(x=>x.situacao==='pendente'&&x.data<h);
+  const porCat=tipo=>{ const m={}; L.filter(x=>x.tipo===tipo).forEach(x=>{ const k=x.categorias?.nome||'Sem categoria'; m[k]=(m[k]||0)+Number(x.valor); });
     const arr=Object.entries(m).sort((a,b)=>b[1]-a[1]); const max=arr[0]?.[1]||1;
     return arr.length?arr.map(([k,val])=>`<div class="barcat"><div class="bc-t"><span>${esc(k)}</span><span class="num">${brl(val)}</span></div><div class="bc-b"><i class="${tipo}" style="width:${Math.max(2,val/max*100)}%"></i></div></div>`).join(''):'<div class="muted" style="font-size:13px">Nada lançado.</div>'; };
-  v.innerHTML=`<div class="kpis">
-    <div class="kpi"><div class="r">Entradas recebidas</div><div class="v num" style="color:var(--ok)">${brl(ent)}</div></div>
-    <div class="kpi"><div class="r">Saídas pagas</div><div class="v num" style="color:var(--bad)">${brl(sai)}</div></div>
-    <div class="kpi"><div class="r">Saldo do mês</div><div class="v num" style="color:${ent-sai<0?'var(--bad)':'var(--side)'}">${brl(ent-sai)}</div></div>
-    <div class="kpi"><div class="r">Pendentes no mês</div><div class="v num" style="font-size:15px;line-height:1.5"><span style="color:var(--ok)">+ ${brl(arec)}</span> a receber<br><span style="color:var(--bad)">− ${brl(apag)}</span> a pagar</div></div>
+  const catsOpt=cats.slice().sort((a,b)=>a.tipo.localeCompare(b.tipo)||a.nome.localeCompare(b.nome)).map(c=>[c.id,(c.tipo==='entrada'?'↑ ':'↓ ')+c.nome]).concat([['∅','Sem categoria']]);
+  const clisOpt=S.resp.map(r=>[r.id,r.nome]).concat([['∅','Sem cliente']]);
+  v.innerHTML=caixaFiltros('lanc',`<div class="card no-print" style="margin-bottom:14px">
+    <div class="filters" style="margin-bottom:8px">${periodoHtml('lanc')}${fSel('lanc','tipo',[['','Entradas e saídas'],['entrada','Só entradas'],['saida','Só saídas']])}${fSel('lanc','sit',[['','Qualquer situação'],['pago','Pagos / recebidos'],['pendente','Pendentes'],['vencido','Vencidos']])}</div>
+    <div class="filters" style="margin-bottom:8px">${multiSel('lanc','cats','Categorias',catsOpt)}${multiSel('lanc','clis','Clientes',clisOpt)}${multiSel('lanc','formas','Forma de pagamento',PAGAMENTOS.map(p=>[p,p]).concat([['∅','Não informada']]))}
+      ${fSel('lanc','origem',[['','Manuais e de notas'],['nota','Só gerados por nota fiscal'],['manual','Só lançados à mão']])}${fValor('lanc')}</div>
+    <div class="filters" style="margin-bottom:0"><span class="muted">Ordenar</span>${fSel('lanc','ordem',[['data','Data (mais antigos primeiro)'],['data_desc','Mais recentes primeiro'],['valor','Maior valor'],['desc','Descrição (A-Z)']])}
+      <span class="grow"></span><button class="btn" onclick="fLimpar('lanc')">Limpar filtros</button><button class="btn" onclick="exportarLancCsv()">Exportar planilha</button><button class="btn" onclick="window.print()">PDF / imprimir</button></div></div>`, nAtivos('lanc'))+`
+  <div class="filters">
+    <input data-fid="busca-lanc" class="busca-f" placeholder="Buscar descrição, categoria, cliente, observação..." value="${esc(F.busca)}" oninput="FILT.lanc.busca=this.value;fAtualizar('lanc')">
+    <span class="grow"></span><button class="btn no-print" style="color:var(--ok)" onclick="editarLancamento(null,'entrada')">+ Entrada</button><button class="btn no-print" style="color:var(--bad)" onclick="editarLancamento(null,'saida')">+ Saída</button></div>
+  <div class="kpis">
+    <div class="kpi"><div class="r">Entradas recebidas</div><div class="v num" style="color:var(--ok)">${brl(ent)}</div><div class="sub">${L.filter(x=>x.tipo==='entrada'&&x.situacao==='pago').length} lançamento(s) · ${esc(textoPeriodo('lanc'))}</div></div>
+    <div class="kpi"><div class="r">Saídas pagas</div><div class="v num" style="color:var(--bad)">${brl(sai)}</div><div class="sub">${L.filter(x=>x.tipo==='saida'&&x.situacao==='pago').length} lançamento(s)</div></div>
+    <div class="kpi"><div class="r">Saldo realizado</div><div class="v num" style="color:${ent-sai<0?'var(--bad)':'var(--side)'}">${brl(ent-sai)}</div><div class="sub">previsto com pendentes: ${brl(ent+arec-sai-apag)}</div></div>
+    <div class="kpi"><div class="r">Pendentes</div><div class="v num" style="font-size:15px;line-height:1.5"><span style="color:var(--ok)">+ ${brl(arec)}</span> a receber<br><span style="color:var(--bad)">− ${brl(apag)}</span> a pagar</div><div class="sub">${venc.length?`<span style="color:var(--bad)">${venc.length} vencido(s)</span>`:'nenhum vencido'}</div></div>
   </div>
-  <div class="barra"><input class="busca" id="bLanc" placeholder="Buscar descrição, categoria, cliente" value="${esc(F.q)}">
-    <select id="fTipo" class="filtro"><option value="">Entradas e saídas</option><option value="entrada" ${F.tipo==='entrada'?'selected':''}>Só entradas</option><option value="saida" ${F.tipo==='saida'?'selected':''}>Só saídas</option></select>
-    <select id="fSit" class="filtro"><option value="">Pagos e pendentes</option><option value="pago" ${F.sit==='pago'?'selected':''}>Pagos / recebidos</option><option value="pendente" ${F.sit==='pendente'?'selected':''}>Pendentes</option></select>
-    <button class="btn" style="color:var(--ok)" onclick="editarLancamento(null,'entrada')">+ Entrada</button><button class="btn" style="color:var(--bad)" onclick="editarLancamento(null,'saida')">+ Saída</button></div>
-  <div class="card">${!lista.length?`<div class="vazio">${lanc.length?'Nenhum lançamento com esses filtros.':'Nenhum lançamento em '+nomeMes(S.mes)+'.'}</div>`:`<div class="rolar"><table class="tabela"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Forma</th><th>Situação</th><th class="dir">Valor</th><th></th></tr></thead><tbody>
-  ${lista.map(x=>`<tr><td class="num">${fdata(x.data)}</td><td>${esc(x.descricao)}${x.responsaveis?.nome?'<div class="muted" style="font-size:12px">'+esc(x.responsaveis.nome)+'</div>':''}${x.nota_id?' <span class="pill neu" title="Gerado pela nota fiscal">NFS-e</span>':''}</td>
+  <div class="card" style="padding:0">${!L.length?`<div class="vazio">${lanc.length?'Nada encontrado com esses filtros.':'Nenhum lançamento em '+esc(textoPeriodo('lanc'))+'.'}</div>`:`<div class="rolar"><table class="tabela"><thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Forma</th><th>Situação</th><th class="dir">Valor</th><th class="no-print"></th></tr></thead><tbody>
+  ${L.map(x=>`<tr><td class="num">${fdata(x.data)}</td><td>${esc(x.descricao)}${x.responsaveis?.nome?'<div class="muted" style="font-size:12px">'+esc(x.responsaveis.nome)+'</div>':''}${x.nota_id?' <span class="pill neu" title="Gerado pela nota fiscal">NFS-e</span>':''}</td>
     <td>${esc(x.categorias?.nome||'-')}</td><td>${esc(x.forma_pagamento||'-')}</td>
-    <td>${x.situacao==='pago'?`<span class="pill ok">${SITU.pago[x.tipo]}</span>`:`<span class="pill warn">${SITU.pendente[x.tipo]}</span>${x.data<hoje()?' <span class="pill bad">vencido</span>':''}`}</td>
+    <td>${x.situacao==='pago'?`<span class="pill ok">${SITU.pago[x.tipo]}</span>`:`<span class="pill warn">${SITU.pendente[x.tipo]}</span>${x.data<h?' <span class="pill bad">vencido</span>':''}`}</td>
     <td class="dir num" style="color:${x.tipo==='entrada'?'var(--ok)':'var(--bad)'}">${x.tipo==='entrada'?'+':'−'} ${brl(x.valor)}</td>
-    <td class="acoes">${x.situacao==='pendente'?`<button class="btn sm" onclick="baixarLancamento('${x.id}')">${x.tipo==='entrada'?'Recebi':'Paguei'}</button> `:''}<button class="btn sm" onclick="editarLancamento('${x.id}')">Editar</button></td></tr>`).join('')}
-  <tr><td colspan="5" class="dir"><b>Resultado dos itens listados</b></td><td class="dir num"><b>${brl(somaL(lista,'entrada')-somaL(lista,'saida'))}</b></td><td></td></tr></tbody></table></div>`}
-  <div class="barra no-print" style="margin:12px 0 0"><span style="flex:1"></span><button class="btn sm" onclick="exportarLancCsv()">Baixar planilha (CSV)</button></div></div>
+    <td class="acoes no-print">${x.situacao==='pendente'?`<button class="btn sm" onclick="baixarLancamento('${x.id}')">${x.tipo==='entrada'?'Recebi':'Paguei'}</button> `:''}<button class="btn sm" onclick="editarLancamento('${x.id}')">Editar</button></td></tr>`).join('')}
+  <tr><td colspan="5"><b>Resultado dos itens listados (${L.length})</b></td><td class="dir num"><b>${brl(somaL(L,'entrada')-somaL(L,'saida'))}</b></td><td class="no-print"></td></tr></tbody></table></div>`}</div>
   <div class="duas"><div class="card"><h3>Entradas por categoria</h3>${porCat('entrada')}</div><div class="card"><h3>Saídas por categoria</h3>${porCat('saida')}</div></div>`;
-  const b=$('#bLanc'); b.oninput=()=>{ F.q=b.value; clearTimeout(b._t); b._t=setTimeout(()=>{ const p=b.selectionStart; vLanc(v).then(()=>{ const nb=$('#bLanc'); nb.focus(); nb.setSelectionRange(p,p); }); },250); };
-  $('#fTipo').onchange=()=>{ F.tipo=$('#fTipo').value; vLanc(v); }; $('#fSit').onchange=()=>{ F.sit=$('#fSit').value; vLanc(v); };
 }
 window.baixarLancamento=async id=>{ const x=(window._lanc||[]).find(l=>l.id===id); if(!x) return;
   abrirModal(`<h3>${x.tipo==='entrada'?'Confirmar recebimento':'Confirmar pagamento'}</h3><div class="resumo">${esc(x.descricao)} · ${brl(x.valor)}</div>
@@ -439,50 +527,62 @@ const telsExtra = c => Array.isArray(c?.telefones_extra) ? c.telefones_extra.fil
 const montarEndereco = c => { const l=[c.tipo_logradouro,c.logradouro].filter(Boolean).join(' '); if(!l) return '';
   return [l, c.numero||'s/n', c.complemento, c.bairro?'bairro '+c.bairro:'', [c.cidade,c.uf].filter(Boolean).join('/'), c.cep?'CEP '+fcep(c.cep):''].filter(Boolean).join(', '); };
 const ativoCli = r => r.ativo!==false;
-const CF0 = () => ({busca:'', ativo:'1', cidade:'', notas:'', cad:'', aniv:'', ordem:'nome'});
-const CF = CF0();
+defFiltro('cli',{busca:'',ativo:'1',cidades:[],notas:'',cad:'',aniv:'',origens:[],idade:'',plano:'',incompleto:'',receita:'',ordem:'nome'});
+const idadeAnos=n=>{ if(!n) return null; const d=new Date(n+'T12:00'), h=new Date(); let a=h.getFullYear()-d.getFullYear(); if(h.getMonth()<d.getMonth()||(h.getMonth()===d.getMonth()&&h.getDate()<d.getDate())) a--; return a; };
 async function vResp(v){
   const [resp,notas]=await Promise.all([api.responsaveis(),api.notasResumo().catch(()=>[])]); S.resp=resp;
   const nN={}; notas.filter(ativa).forEach(n=>{ nN[n.responsavel_id]=(nN[n.responsavel_id]||0)+1; });
-  const cidades=[...new Set(resp.map(r=>r.cidade).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-  const sel=(id,opts,val)=>`<select id="${id}" class="filtro">${opts.map(([k,t])=>`<option value="${esc(k)}" ${String(val)===String(k)?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
-  v.innerHTML=`<div class="barra"><input class="busca" id="cfB" placeholder="Buscar por nome, apelido, CPF, telefone, e-mail, cidade ou paciente" value="${esc(CF.busca)}">
-    <span class="muted" id="cfN"></span><button class="btn" onclick="exportarClientes('csv')">Exportar planilha</button><button class="btn" onclick="exportarClientes('pdf')">PDF / imprimir</button><button class="btn pri" onclick="editarResponsavel()">+ Novo cliente</button></div>
-  <div class="card no-print" style="padding:12px 14px"><div class="barra" style="margin:0">
-    ${sel('cfA',[['1','Ativos'],['0','Inativos'],['','Ativos e inativos']],CF.ativo)}
-    ${sel('cfCid',[['','Todas as cidades']].concat(cidades.map(c=>[c,c])),CF.cidade)}
-    ${sel('cfNt',[['','Com ou sem notas'],['com','Com notas emitidas'],['sem','Sem notas']],CF.notas)}
-    ${sel('cfC',[['','Cadastrados em qualquer data'],['30','Nos últimos 30 dias'],['90','Nos últimos 90 dias'],['365','No último ano']],CF.cad)}
-    ${sel('cfAn',[['','Aniversários: todos'],['mes','Pacientes aniversariantes do mês'],['prox','Pacientes com aniversário nos próximos 15 dias'],['resp','Responsáveis aniversariantes do mês']],CF.aniv)}
-    <span class="muted">Ordenar</span>${sel('cfO',[['nome','Nome (A-Z)'],['recentes','Cadastro mais recente'],['notas','Mais notas']],CF.ordem)}
-    <button class="btn" id="cfLimpa">Limpar filtros</button></div></div>
-  <div class="card" style="padding:0"><div class="rolar"><table class="tabela"><thead><tr><th>Cliente</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Pacientes</th><th class="dir">Notas</th></tr></thead><tbody id="cfBody"></tbody></table></div></div>`;
-  const md=s=>s?s.slice(5,10):'', h=hoje();
-  const pintar=()=>{
-    const b=CF.busca.toLowerCase().trim(), bd=dig(b);
-    let C=resp.filter(r=>CF.ativo===''||String(ativoCli(r)?1:0)===CF.ativo);
-    if(CF.cidade) C=C.filter(r=>r.cidade===CF.cidade);
-    if(CF.notas==='com') C=C.filter(r=>nN[r.id]); else if(CF.notas==='sem') C=C.filter(r=>!nN[r.id]);
-    if(CF.cad){ const lim=new Date(Date.now()-Number(CF.cad)*864e5).toISOString().slice(0,10); C=C.filter(r=>(r.criado_em||'').slice(0,10)>=lim); }
-    if(CF.aniv==='mes') C=C.filter(r=>r.pacientes.some(p=>p.data_nascimento&&p.data_nascimento.slice(5,7)===h.slice(5,7)));
-    else if(CF.aniv==='prox'){ const dias=[...Array(16)].map((_,i)=>new Date(Date.now()+i*864e5).toISOString().slice(5,10)); C=C.filter(r=>r.pacientes.some(p=>dias.includes(md(p.data_nascimento)))); }
-    else if(CF.aniv==='resp') C=C.filter(r=>r.data_nascimento&&r.data_nascimento.slice(5,7)===h.slice(5,7));
-    if(b) C=C.filter(r=>[r.nome,r.apelido,r.email,r.email2,r.cidade,r.bairro,...r.pacientes.map(p=>p.nome)].join(' ').toLowerCase().includes(b)||(bd&&(r.cpf.includes(bd)||[r.telefone,...telsExtra(r).map(t=>t.tel)].map(dig).join(' ').includes(bd))));
-    C.sort(CF.ordem==='recentes'?(a,b)=>(b.criado_em||'').localeCompare(a.criado_em||''):CF.ordem==='notas'?(a,b)=>(nN[b.id]||0)-(nN[a.id]||0):(a,b)=>a.nome.localeCompare(b.nome));
-    window._cli=C; window._cliN=nN;
-    $('#cfN').textContent=C.length+' cliente(s)';
-    $('#cfBody').innerHTML=C.map(r=>`<tr style="cursor:pointer" onclick="abrirCliente('${r.id}')"><td><b>${esc(r.nome)}</b>${r.apelido?' <span class="muted">('+esc(r.apelido)+')</span>':''}${ativoCli(r)?'':' <span class="pill neu">inativo</span>'}</td>
+  S.cache.cli={resp,nN}; PINTA.cli=()=>pintaCli(v); pintaCli(v);
+}
+function pintaCli(v){
+  const F=FILT.cli, {resp,nN}=S.cache.cli, h=hoje(), md=s=>s?s.slice(5,10):'';
+  const cidades=[...new Set(resp.map(r=>r.cidade).filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(c=>[c,c]).concat([['∅','Sem cidade']]);
+  const b=F.busca.toLowerCase().trim(), bd=dig(b);
+  const faixa={bebe:[0,1],pre:[2,5],escolar:[6,11],adol:[12,17]}[F.idade];
+  let C=resp.filter(r=>F.ativo===''||String(ativoCli(r)?1:0)===F.ativo);
+  if(F.cidades.length) C=C.filter(r=>F.cidades.includes(r.cidade||'∅'));
+  if(F.origens.length) C=C.filter(r=>F.origens.includes(r.origem||'∅'));
+  if(F.notas==='com') C=C.filter(r=>nN[r.id]); else if(F.notas==='sem') C=C.filter(r=>!nN[r.id]);
+  if(F.cad){ const lim=new Date(Date.now()-Number(F.cad)*864e5).toISOString().slice(0,10); C=C.filter(r=>(r.criado_em||'').slice(0,10)>=lim); }
+  if(F.aniv==='mes') C=C.filter(r=>r.pacientes.some(p=>p.data_nascimento&&p.data_nascimento.slice(5,7)===h.slice(5,7)));
+  else if(F.aniv==='prox'){ const dias=[...Array(16)].map((_,i)=>new Date(Date.now()+i*864e5).toISOString().slice(5,10)); C=C.filter(r=>r.pacientes.some(p=>dias.includes(md(p.data_nascimento)))); }
+  else if(F.aniv==='resp') C=C.filter(r=>r.data_nascimento&&r.data_nascimento.slice(5,7)===h.slice(5,7));
+  if(faixa) C=C.filter(r=>r.pacientes.some(p=>{ const a=idadeAnos(p.data_nascimento); return a!=null&&a>=faixa[0]&&a<=faixa[1]; }));
+  else if(F.idade==='maior') C=C.filter(r=>r.pacientes.some(p=>(idadeAnos(p.data_nascimento)??0)>=18));
+  if(F.plano==='com') C=C.filter(r=>r.pacientes.some(p=>p.plano)); else if(F.plano==='sem') C=C.filter(r=>r.pacientes.length&&!r.pacientes.some(p=>p.plano));
+  if(F.incompleto==='tel') C=C.filter(r=>!r.telefone); else if(F.incompleto==='end') C=C.filter(r=>!r.logradouro&&!r.endereco); else if(F.incompleto==='email') C=C.filter(r=>!r.email); else if(F.incompleto==='pac') C=C.filter(r=>!r.pacientes.length); else if(F.incompleto==='nasc') C=C.filter(r=>r.pacientes.some(p=>!p.data_nascimento));
+  if(F.receita==='sim') C=C.filter(r=>r.nome_receita); else if(F.receita==='nao') C=C.filter(r=>!r.nome_receita);
+  if(b) C=C.filter(r=>[r.nome,r.apelido,r.email,r.email2,r.cidade,r.bairro,r.profissao,...r.pacientes.map(p=>p.nome+' '+(p.plano||''))].join(' ').toLowerCase().includes(b)||(bd&&(r.cpf.includes(bd)||[r.telefone,...telsExtra(r).map(t=>t.tel)].map(dig).join(' ').includes(bd))));
+  C.sort(F.ordem==='recentes'?(a,b)=>(b.criado_em||'').localeCompare(a.criado_em||''):F.ordem==='notas'?(a,b)=>(nN[b.id]||0)-(nN[a.id]||0):(a,b)=>a.nome.localeCompare(b.nome));
+  window._cli=C; window._cliN=nN;
+  v.innerHTML=`<div class="filters">
+    <input data-fid="busca-cli" class="busca-f" placeholder="Buscar por nome, apelido, CPF, telefone, e-mail, cidade ou paciente..." value="${esc(F.busca)}" oninput="FILT.cli.busca=this.value;fAtualizar('cli')">
+    <span class="grow"></span><span class="muted">${C.length} cliente(s)</span>
+    <button class="btn no-print" onclick="exportarClientes('csv')">Exportar planilha</button><button class="btn no-print" onclick="exportarClientes('pdf')">PDF / imprimir</button><button class="btn pri no-print" onclick="editarResponsavel()">+ Novo cliente</button></div>
+  ${caixaFiltros('cli',`<div class="card no-print" style="margin-bottom:14px">
+    <div class="filters" style="margin-bottom:8px">
+      ${fSel('cli','ativo',[['1','Ativos'],['0','Inativos'],['','Ativos e inativos']])}
+      ${multiSel('cli','cidades','Cidades',cidades)}
+      ${multiSel('cli','origens','Como chegou',ORIGENS.map(o=>[o,o]).concat([['∅','Não informado']]))}
+      ${fSel('cli','notas',[['','Com ou sem notas'],['com','Com notas emitidas'],['sem','Sem notas']])}
+      ${fSel('cli','cad',[['','Cadastrados em qualquer data'],['30','Cadastrados nos últimos 30 dias'],['90','Nos últimos 90 dias'],['365','No último ano']])}
+    </div>
+    <div class="filters" style="margin-bottom:8px">
+      ${fSel('cli','aniv',[['','Aniversário: todos'],['mes','Pacientes aniversariantes do mês'],['prox','Pacientes: aniversário nos próximos 15 dias'],['resp','Responsáveis aniversariantes do mês']])}
+      ${fSel('cli','idade',[['','Idade do paciente: todas'],['bebe','Bebês (0 a 1 ano)'],['pre','Pré-escolares (2 a 5)'],['escolar','Escolares (6 a 11)'],['adol','Adolescentes (12 a 17)'],['maior','18 anos ou mais']])}
+      ${fSel('cli','plano',[['','Com ou sem plano de saúde'],['com','Paciente com plano'],['sem','Pacientes sem plano']])}
+      ${fSel('cli','incompleto',[['','Cadastro: todos'],['tel','Sem telefone'],['email','Sem e-mail'],['end','Sem endereço'],['pac','Sem paciente'],['nasc','Paciente sem nascimento']])}
+      ${fSel('cli','receita',[['','Nome: todos'],['sim','Nome conferido na Receita'],['nao','Nome não conferido']])}
+    </div>
+    <div class="filters" style="margin-bottom:0"><span class="muted">Ordenar</span>${fSel('cli','ordem',[['nome','Nome (A-Z)'],['recentes','Cadastro mais recente'],['notas','Mais notas']])}
+      <span class="grow"></span><button class="btn" onclick="fLimpar('cli')">Limpar filtros</button></div></div>`, nAtivos('cli',['busca','ordem']))}
+  <div class="card" style="padding:0"><div class="rolar"><table class="tabela"><thead><tr><th>Cliente</th><th>CPF</th><th>Contato</th><th>Cidade</th><th>Pacientes</th><th class="dir">Notas</th></tr></thead><tbody>
+  ${C.map(r=>`<tr style="cursor:pointer" onclick="abrirCliente('${r.id}')"><td><b>${esc(r.nome)}</b>${r.apelido?' <span class="muted">('+esc(r.apelido)+')</span>':''}${ativoCli(r)?'':' <span class="pill neu">inativo</span>'}</td>
       <td class="num">${fcpf(r.cpf)}</td>
       <td>${r.telefone?'<b>'+ffone(r.telefone)+'</b>':''}${telsExtra(r).length?` <span class="muted" title="${esc(telsExtra(r).map(t=>ffone(t.tel)+(t.desc?' ('+t.desc+')':'')).join(', '))}">+${telsExtra(r).length}</span>`:''}${r.email?'<br><span class="muted" style="font-size:12px">'+esc(r.email)+'</span>':''}</td>
       <td>${esc(r.cidade||'')}${r.uf?'/'+esc(r.uf):''}</td>
       <td><div class="chips">${r.pacientes.map(p=>`<span class="chip">${esc(p.nome)}${p.data_nascimento?' · '+idade(p.data_nascimento):''}</span>`).join('')||'<span class="muted">-</span>'}</div></td>
-      <td class="dir num">${nN[r.id]||''}</td></tr>`).join('')||'<tr><td colspan="6" class="vazio">Nenhum cliente com esses filtros.</td></tr>';
-  };
-  const liga={cfA:'ativo',cfCid:'cidade',cfNt:'notas',cfC:'cad',cfAn:'aniv',cfO:'ordem'};
-  Object.entries(liga).forEach(([id,k])=>{ $('#'+id).onchange=()=>{ CF[k]=$('#'+id).value; pintar(); }; });
-  $('#cfLimpa').onclick=()=>{ Object.assign(CF,CF0(),{busca:CF.busca}); vResp(v); };
-  $('#cfB').oninput=()=>{ CF.busca=$('#cfB').value; pintar(); };
-  pintar(); $('#cfB').focus();
+      <td class="dir num">${nN[r.id]||''}</td></tr>`).join('')||'<tr><td colspan="6" class="vazio">Nenhum cliente com esses filtros.</td></tr>'}</tbody></table></div></div>`;
 }
 // exportação da lista de clientes: escolhe as colunas, baixa planilha ou imprime
 function colunasCliente(){ const nN=window._cliN||{};
