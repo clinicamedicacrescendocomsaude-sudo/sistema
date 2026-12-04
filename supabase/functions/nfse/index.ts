@@ -169,24 +169,27 @@ async function emitir(dono: string, body: any) {
   const { data: l } = await admin.from("lancamentos").select("*").eq("id", body.lancamento_id).eq("user_id", dono).maybeSingle();
   if (!l) throw new Error("Lançamento não encontrado.");
   if (l.tipo !== "receita" || l.escopo !== "escritorio") throw new Error("Só receitas do consultório geram nota fiscal.");
-  if (l.nf_emitida) throw new Error("Este lançamento já tem nota fiscal" + (l.nf_numero ? " (nº " + l.nf_numero + ")" : "") + ".");
+  if (l.nf_emitida) throw new Error((l.consulta_tipo ? "Esta consulta já tem nota fiscal" : "Este lançamento já tem nota fiscal") + (l.nf_numero ? " (nº " + l.nf_numero + ")" : "") + ".");
   if (!l.cliente_id) throw new Error("Vincule o cliente ao lançamento antes de emitir.");
   // paciente menor ou incapaz: o tomador é o responsável cadastrado
   const { data: cv } = await admin.from("clientes").select("nome,documento,representante_id").eq("id", l.cliente_id).maybeSingle();
-  let c = cv;
-  if (cv?.representante_id) { const { data: r } = await admin.from("clientes").select("nome,documento").eq("id", cv.representante_id).maybeSingle(); if (r) c = { ...r, representante_id: null }; }
+  let c: any = cv;
+  // quem recebe a nota foi escolhido na consulta (tomador_id); senão, o responsável principal do paciente
+  if (l.tomador_id) { const { data: t } = await admin.from("clientes").select("nome,documento").eq("id", l.tomador_id).maybeSingle(); if (t) c = { ...t, representante_id: null }; }
+  else if (cv?.representante_id) { const { data: r } = await admin.from("clientes").select("nome,documento").eq("id", cv.representante_id).maybeSingle(); if (r) c = { ...r, representante_id: null }; }
   const doc = dig(c?.documento);
   if (!c || ![11, 14].includes(doc.length)) throw new Error(cv?.representante_id ? "O responsável pelo paciente está sem CPF/CNPJ válido no cadastro." : "O cadastro do cliente está sem CPF/CNPJ válido.");
   const { data: abertas } = await admin.from("nfse_emissoes").select("id,status,created_at").eq("lancamento_id", l.id).in("status", ["solicitada", "enviada", "emitida"]);
   const { data: canc } = await admin.from("nfse_emissoes").select("id").eq("lancamento_id", l.id).eq("cancel_status", "cancelada");
   const ativas = (abertas || []).filter((e) => !(canc || []).some((c) => c.id === e.id));
-  if (ativas.some((e) => e.status === "emitida")) throw new Error("Já existe nota emitida para este lançamento.");
+  if (ativas.some((e) => e.status === "emitida")) throw new Error("Já existe nota emitida para esta consulta.");
   if (ativas.some((e) => e.status !== "emitida" && Date.now() - Date.parse(e.created_at) < 10 * 60e3)) throw new Error("Já há uma emissão em andamento para este lançamento. Aguarde.");
   // no cartão a nota sai pelo preço cheio cobrado do cliente (a taxa da máquina é despesa do escritório)
   const valorNota = /cart/i.test(l.forma_pagamento || "") && l.valor_original != null && Number(l.valor_original) > Number(l.valor) ? Number(l.valor_original) : Number(l.valor);
   const descricao = String(body.descricao || "").trim();
   if (!descricao) throw new Error("Informe a descrição do serviço.");
-  const competencia = /^\d{4}-\d{2}-\d{2}$/.test(body.competencia || "") ? body.competencia : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
+  // consulta: a competência é sempre a data da consulta (uma nota por consulta)
+  const competencia = l.consulta_tipo ? l.data : /^\d{4}-\d{2}-\d{2}$/.test(body.competencia || "") ? body.competencia : new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
   let row: any = null;
   for (let t = 0; t < 3 && !row; t++) {
     const { data: ult } = await admin.from("nfse_emissoes").select("ndps").eq("user_id", dono).eq("ambiente", AMBIENTE).eq("serie", SERIE).order("ndps", { ascending: false }).limit(1).maybeSingle();

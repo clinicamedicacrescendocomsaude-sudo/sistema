@@ -434,17 +434,20 @@ window.cancelarNfse = async lid => {
 window.emitirNfse = id => {
   const l=byId(S.lanc,id); if(!l) return; const cv=byId(S.clientes,l.cliente_id);
   // paciente menor: a nota sai em nome do responsável, com o nome do paciente na descrição
-  const c=cv&&cv.representante_id?(byId(S.clientes,cv.representante_id)||cv):cv, pac=c!==cv?cv:null;
+  // quem recebe a nota: o escolhido na consulta; se não houver, o responsável principal do paciente
+  const c=byId(S.clientes,l.tomador_id)||(cv&&cv.representante_id?(byId(S.clientes,cv.representante_id)||cv):cv), pac=c!==cv?cv:null;
   if(!ehDono()){ toast('Só o titular do consultório emite nota fiscal.'); return; }
   if(l.nf_emitida){ toast('Este lançamento já tem nota fiscal'+(l.nf_numero?' (nº '+l.nf_numero+')':'')+'.'); return; }
   const doc=String(c?.documento||'').replace(/\D/g,'');
-  const desc='Consulta médica pediátrica.'+(pac?' Paciente: '+pac.nome+'.':'');
+  // a nota fica presa à consulta: competência = data da consulta, e a data vai na descrição (uma nota por consulta)
+  const tipoTxt={primeira:'Primeira consulta pediátrica',puericultura:'Consulta pediátrica de puericultura',retorno:'Consulta pediátrica de retorno'}[l.consulta_tipo]||'Consulta médica pediátrica';
+  const desc=tipoTxt+(l.consulta_tipo?' realizada em '+fdata(l.data):'')+'.'+(pac?' Paciente: '+pac.nome+'.':'');
   abrirModal(`<h3>Emitir NFS-e</h3>
   <div class="card" style="margin:0 0 12px;padding:8px 12px;background:${NFSE_TESTE?'#fff4e0':'#eaf6ee'};font-size:13px">${NFSE_TESTE?'<b>Ambiente de teste:</b> a nota vai para a produção restrita do governo e <b>não tem valor fiscal</b>.':'<b>Nota real:</b> será emitida no Emissor Nacional em nome do consultório.'}</div>
   <div class="fgrid">
     <div class="s2" style="margin-bottom:10px"><span class="muted" style="font-size:12.5px">Tomador</span><br>${c?`<b>${esc(c.nome)}</b> · ${esc(mascaraDoc(doc))}`:'<span class="neg">Lançamento sem cliente vinculado</span>'}${c&&![11,14].includes(doc.length)?' <span class="pill late">sem CPF/CNPJ válido</span>':''}</div>
     <label class="f"><span>Valor do serviço</span><input value="${brl(valorNf(l))}" disabled style="background:#f4f5f7"></label>
-    <label class="f"><span>Competência</span><input id="nfComp" type="date" value="${l.data_pagamento||hoje()}"></label>
+    <label class="f"><span>Competência</span><input id="nfComp" type="date" value="${l.consulta_tipo?l.data:(l.data_pagamento||hoje())}" ${l.consulta_tipo?'disabled title="Data da consulta"':''}></label>
     <label class="f s2"><span>Descrição do serviço</span><textarea id="nfDesc" rows="3">${esc(desc)}</textarea></label>
     <div class="s2 muted" style="font-size:12.5px;margin-bottom:8px">Serviço 04.01.01 (Medicina) · Diamantina/MG · ISS não retido · Simples Nacional</div>
   </div><div class="err" id="nfErr"></div><div id="nfProg" class="muted" style="font-size:13px"></div>
