@@ -549,6 +549,10 @@ VIEWS.usuarios = () => {
   <div class="card" style="margin-bottom:14px"><h3>Como funciona</h3>
     <p style="margin:0 0 6px">Cadastre o nome e o e-mail da pessoa e marque as permissões. Ela recebe um convite por e-mail para criar a senha.</p>
     <p class="muted" style="margin:0;font-size:13px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, registrar consulta com data passada (salvo autorização temporária, no cadastro da usuária), cancelar nota fiscal, mudar a tabela de preços, buscar notas do portal e cadastrar usuários.</p></div>
+  <div class="card" style="margin-bottom:14px"><div class="row" style="gap:8px;flex-wrap:wrap"><b>Saída automática por inatividade</b>
+    <span class="muted">a usuária é desconectada depois de</span><input id="cfgInat" type="number" min="1" step="1" value="${tempoInatividade()}" style="width:70px;padding:4px 8px">
+    <span class="muted">minutos sem usar o sistema</span><button class="btn sm pri" onclick="salvarInatividade()">Salvar</button></div>
+    <p class="muted" style="margin:6px 0 0;font-size:12.5px">Vale para todas as usuárias (recepção). A sua conta não sai sozinha.</p></div>
   <div class="card" style="padding:0"><table><thead><tr><th>Usuário</th><th>Situação</th><th>Permissões</th><th></th></tr></thead><tbody>
   ${(S.membros||[]).map(m=>`<tr><td><b>${esc(m.nome)}</b><br><span class="muted">${esc(m.email)}</span></td>
     <td>${!m.ativo?'<span class="pill neu">Bloqueado</span>':m.user_id?'<span class="pill ok">Ativo</span>':'<span class="pill wait">Convite enviado</span>'}</td>
@@ -707,3 +711,27 @@ window.apagarExcluida = id => confirmar(id ? 'Apagar este registro de consulta e
   const r = id ? await sb.from('consultas_excluidas').delete().eq('id', id).select('id') : await sb.from('consultas_excluidas').delete().not('id','is',null).select('id');
   if(r.error){ toast(r.error.message); return; }
   toast((r.data||[]).length + ' registro(s) apagado(s).'); S.nExcluidas = Math.max(0,(S.nExcluidas||0)-(r.data||[]).length); render(); setTimeout(verExcluidas, 50); });
+
+/* saída automática por inatividade (usuárias; a titular não sai sozinha). Tempo em escritorio.config.inatividade_min */
+const tempoInatividade = () => Math.max(1, Number(S.cfgCons?.inatividade_min) || 1);
+window.salvarInatividade = async () => { const n = Math.floor(Number($('#cfgInat').value));
+  if(!(n >= 1)){ toast('Informe os minutos (1 ou mais).'); return; }
+  const config = {...(S.cfgCons||{}), inatividade_min: n};
+  const r = await sb.from('escritorio').update({config}).eq('id',1).select();
+  if(r.error || !r.data?.length){ toast('Não foi possível salvar: '+(r.error?.message||'sem permissão')); return; }
+  S.cfgCons = config; toast('Saída automática: '+n+' minuto'+(n>1?'s':'')+' sem uso.'); };
+(() => { let ultimo = Date.now();
+  ['mousemove','mousedown','keydown','touchstart','scroll','wheel'].forEach(ev => addEventListener(ev, () => { ultimo = Date.now(); }, {passive:true, capture:true}));
+  setInterval(async () => {
+    if(!S.user || !S.membro || ehDono()){ ultimo = Date.now(); return; }
+    if(Date.now() - ultimo < tempoInatividade()*60000) return;
+    ultimo = Date.now();
+    try{ sessionStorage.setItem('saiuInatividade','1'); }catch(e){}
+    await sb.auth.signOut({scope:'local'}); location.reload();
+  }, 5000);
+  addEventListener('DOMContentLoaded', () => { try{ if(sessionStorage.getItem('saiuInatividade')){ sessionStorage.removeItem('saiuInatividade');
+    const p = document.querySelector('#login .muted:last-child') || document.querySelector('#login');
+    const d = document.createElement('p'); d.textContent = 'Sessão encerrada por inatividade. Entre de novo.';
+    d.style.cssText = 'margin:10px 0 0;font-size:13px;text-align:center;color:#9a5b00;font-weight:600';
+    (document.querySelector('#login form') || p).appendChild(d); } }catch(e){} });
+})();
