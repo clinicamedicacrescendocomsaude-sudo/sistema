@@ -230,7 +230,7 @@ window.formConsulta = (id, pre={}) => {
   pintaPrecos(); pintaTom(); if(ed) ajusta(); else sugerir();
   if(sec && !ed) $('#cqData').min = hoje();
   if(travada){ document.querySelectorAll('#modalBox input, #modalBox select').forEach(x=>x.disabled=true); $('#cqOk').classList.add('hidden'); if($('#cqDel')) $('#cqDel').classList.add('hidden');
-    $('#cqAviso').innerHTML = 'Consulta de dia anterior: só a titular altera. ' + (!ed.pago ? 'Para registrar o recebimento, peça à titular.' : '');
+    $('#cqAviso').innerHTML = 'Acesso negado: Consulta com data anterior a hoje';
     if(Number(ed.valor)>0 && ed.pago && !ed.nf_emitida){ const b=document.createElement('button'); b.className='btn pri'; b.textContent='Emitir nota fiscal'; b.onclick=()=>{ modalSujo=false; fecharModal(); emitirNfse(ed.id); }; document.querySelector('#modalBox .modal-actions').appendChild(b); }
     return; }
   if(nfSis){ ['cqPac','cqTom','cqValor','cqDecl'].forEach(i=>$('#'+i).disabled=true); $('#cqAviso').innerHTML='Nota já emitida: paciente, tipo, valor e tomador não mudam. Para corrigir, cancele a nota e emita de novo.'; }
@@ -240,7 +240,7 @@ window.formConsulta = (id, pre={}) => {
     if(!p){ $('#cqErr').textContent='Escolha o paciente.'; return; }
     if(!tipo){ $('#cqErr').textContent='Escolha o tipo de consulta.'; return; }
     if(!dataValida(data)){ $('#cqErr').textContent='Data inválida.'; return; }
-    if(sec && data < hoje()){ $('#cqErr').textContent='Consulta com data anterior a hoje: só a titular registra.'; return; }
+    if(sec && data < hoje()){ $('#cqErr').textContent='Acesso negado: Consulta com data anterior a hoje'; return; }
     if(!(v>=0) || (s!=='zero' && !(v>0))){ $('#cqErr').textContent='Informe o valor (ou marque "Sem custo").'; return; }
     const decl = v>0 && $('#cqDecl').value==='sim', nf = nfSis ? 'sis' : $('#cqNf').value;
     if(decl && nf==='fora' && !$('#cqNfNum').value.trim()){ $('#cqErr').textContent='Informe o número da nota já emitida.'; $('#cqNfNum').focus(); return; }
@@ -557,9 +557,9 @@ render = () => { _renderUsu(); let a=document.getElementById('lnkUsuarios');
   if(!verTotais() && S.view==='consultas') $('#periodoBox')?.classList.add('hidden'); };
 // cancelar nota e receber consulta de dia anterior: só a titular
 const _cancelarOrig = window.cancelarNfse;
-window.cancelarNfse = id => ehDono() ? _cancelarOrig(id) : toast('Só a titular cancela nota fiscal.');
+window.cancelarNfse = id => ehDono() ? _cancelarOrig(id) : toast('Acesso negado: cancelamento de nota fiscal');
 const _baixarOrig = window.baixar;
-window.baixar = id => { const l=byId(S.lanc,id); if(!ehDono() && l && l.data<hoje()){ toast('Consulta de dia anterior: o recebimento é registrado pela titular.'); return; } return _baixarOrig(id); };
+window.baixar = id => { const l=byId(S.lanc,id); if(!ehDono() && l && l.data<hoje()){ toast('Acesso negado: Consulta com data anterior a hoje'); return; } return _baixarOrig(id); };
 
 /* =====================================================================
    RELATÓRIOS do consultório: só consultas (receitas), sem despesas
