@@ -176,7 +176,7 @@ async function backup() {
 
 
 
-async function emitir(dono: string, body: any) {
+async function emitir(dono: string, body: any, titular = false) {
   const { data: l } = await admin.from("lancamentos").select("*").eq("id", body.lancamento_id).eq("user_id", dono).maybeSingle();
   if (!l) throw new Error("Lançamento não encontrado.");
   if (l.tipo !== "receita" || l.escopo !== "escritorio") throw new Error("Só receitas do consultório geram nota fiscal.");
@@ -190,11 +190,25 @@ async function emitir(dono: string, body: any) {
   else if (cv?.representante_id) { const { data: r } = await admin.from("clientes").select("nome,documento").eq("id", cv.representante_id).maybeSingle(); if (r) c = { ...r, representante_id: null }; }
   const doc = dig(c?.documento);
   if (!c || ![11, 14].includes(doc.length)) throw new Error(cv?.representante_id ? "O responsável pelo paciente está sem CPF/CNPJ válido no cadastro." : "O cadastro do cliente está sem CPF/CNPJ válido.");
-  const { data: abertas } = await admin.from("nfse_emissoes").select("id,status,created_at").eq("lancamento_id", l.id).in("status", ["solicitada", "enviada", "emitida"]);
+  // uma única nota válida por consulta: nunca abre uma segunda emissão enquanto houver nota emitida (não cancelada) ou emissão em curso
+  const { data: abertas } = await admin.from("nfse_emissoes").select("id,status,created_at,updated_at").eq("lancamento_id", l.id).in("status", ["solicitada", "enviada", "emitida"]);
   const { data: canc } = await admin.from("nfse_emissoes").select("id").eq("lancamento_id", l.id).eq("cancel_status", "cancelada");
   const ativas = (abertas || []).filter((e) => !(canc || []).some((c) => c.id === e.id));
-  if (ativas.some((e) => e.status === "emitida")) throw new Error("Já existe nota emitida para esta consulta.");
-  if (ativas.some((e) => e.status !== "emitida" && Date.now() - Date.parse(e.created_at) < 10 * 60e3)) throw new Error("Já há uma emissão em andamento para este lançamento. Aguarde.");
+  if (ativas.some((e) => e.status === "emitida")) throw new Error("Já existe nota emitida para esta consulta. Para emitir outra, cancele a nota atual.");
+  const agoraMs = Date.now(), idade = (e: any) => agoraMs - Date.parse(e.updated_at || e.created_at);
+  // pedido que o robô nem chegou a buscar em 10 minutos: não foi à Receita, pode ser descartado
+  for (const e of ativas.filter((e) => e.status === "solicitada" && idade(e) > 10 * 60e3))
+    await admin.from("nfse_emissoes").update({ status: "erro", erro: "O robô não iniciou a emissão (pedido expirado).", updated_at: agoraIso() }).eq("id", e.id).eq("status", "solicitada");
+  const vivas = ativas.filter((e) => !(e.status === "solicitada" && idade(e) > 10 * 60e3));
+  if (vivas.some((e) => e.status === "solicitada")) throw new Error("Já há uma emissão em andamento para esta consulta. Aguarde.");
+  const enviadas = vivas.filter((e) => e.status === "enviada");
+  if (enviadas.length) {
+    // já foi enviada à Receita e não houve resposta: pode ter saído. Só a titular libera nova emissão, depois de 30 minutos e conferindo o portal
+    const velhas = enviadas.every((e) => idade(e) > 30 * 60e3);
+    if (!velhas) throw new Error("Já há uma emissão em andamento para esta consulta. Aguarde.");
+    if (!(titular && body.forcar === true)) throw new Error("NF_SEM_RESPOSTA: Uma emissão desta consulta foi enviada à Receita e não teve resposta. Confira no portal nfse.gov.br se a nota saiu antes de emitir de novo." + (titular ? "" : " Só a titular pode liberar uma nova emissão."));
+    for (const e of enviadas) await admin.from("nfse_emissoes").update({ status: "erro", erro: "Sem resposta da Receita; nova emissão liberada pela titular.", updated_at: agoraIso() }).eq("id", e.id).eq("status", "enviada");
+  }
   // no cartão a nota sai pelo preço cheio cobrado do cliente (a taxa da máquina é despesa do escritório)
   const valorNota = /cart/i.test(l.forma_pagamento || "") && l.valor_original != null && Number(l.valor_original) > Number(l.valor) ? Number(l.valor_original) : Number(l.valor);
   const descricao = String(body.descricao || "").trim();
@@ -207,7 +221,7 @@ async function emitir(dono: string, body: any) {
     const ndps = Math.max(NDPS_INICIAL, (ult?.ndps || 0) + 1);
     const { data, error } = await admin.from("nfse_emissoes").insert({ user_id: dono, lancamento_id: l.id, cliente_id: l.cliente_id, ambiente: AMBIENTE, serie: SERIE, ndps,
       valor: valorNota, descricao: descricao.slice(0, 2000), competencia, toma_doc: doc, toma_nome: c.nome }).select().single();
-    if (!error) row = data; else if (!/duplicate|unique/i.test(error.message)) throw new Error(error.message);
+    if (!error) row = data; else if (/nfse_uma_por_consulta/i.test(error.message)) throw new Error("Já há uma emissão em andamento para esta consulta. Aguarde."); else if (!/duplicate|unique/i.test(error.message)) throw new Error(error.message);
   }
   if (!row) throw new Error("Não consegui reservar o número da DPS. Tente de novo.");
   const st = await acionarRobo(row.id, "emitir");
@@ -336,7 +350,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const body = await req.json().catch(() => ({}));
-    if (body.acao === "emitir") return json(await emitir(await quemEmite(req), body));
+    if (body.acao === "emitir") { const dono = await quemEmite(req); const { data: u } = await admin.auth.getUser(req.headers.get("x-user-token") || ""); return json(await emitir(dono, body, u?.user?.id === dono)); }
     if (body.acao === "cancelar") return json(await pedirCancelamento(await donoDaSessao(req), body));
     if (body.acao === "importar") return json(await pedirImportacao(await donoDaSessao(req)));
     if (body.acao === "consultar_cpf") { await podeCadastrar(req); return json(await consultarCpf(body)); }

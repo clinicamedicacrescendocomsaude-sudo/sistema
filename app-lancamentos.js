@@ -459,9 +459,11 @@ window.emitirNfse = id => {
     let r;
     try{ const { data:{session} } = await sb.auth.getSession();
       const resp=await fetch(SUPABASE_URL+'/functions/v1/nfse',{method:'POST',headers:{'Content-Type':'application/json',apikey:SUPABASE_ANON_KEY,'x-user-token':session.access_token},
-        body:JSON.stringify({acao:'emitir',lancamento_id:l.id,descricao:d,competencia:$('#nfComp').value})});
+        body:JSON.stringify({acao:'emitir',lancamento_id:l.id,descricao:d,competencia:$('#nfComp').value,forcar:$('#nfOk').dataset.forcar==='1'})});
       r=await resp.json().catch(()=>({})); if(!resp.ok) throw new Error(r.erro||('erro '+resp.status));
-    }catch(e){ $('#nfErr').textContent=e.message; $('#nfProg').textContent=''; $('#nfOk').disabled=false; return; }
+    }catch(e){ const semResp=/^NF_SEM_RESPOSTA: /.test(e.message); $('#nfErr').textContent=e.message.replace(/^NF_SEM_RESPOSTA: /,''); $('#nfProg').textContent=''; $('#nfOk').disabled=false;
+      if(semResp && ehDono()){ $('#nfOk').textContent='Conferi no portal: a nota não saiu, emitir de novo'; $('#nfOk').dataset.forcar='1'; }
+      return; }
     // o robô leva em torno de 30 a 60 segundos; acompanha pelo registro da emissão
     const t0=Date.now();
     while(Date.now()-t0<180000){
