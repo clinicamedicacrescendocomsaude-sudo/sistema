@@ -107,7 +107,7 @@ VIEWS.consultas = () => {
   if(!tot){ const bq = b.length>=3;
     L = consultas().filter(l => bq ? buscaOk(nomeCliPuro(l.cliente_id)+' '+(tomadorDe(l)?.nome||'')+' '+(l.nf_numero||''), b) : (l.data===hoje() || nfPendente(l)))
       .sort((a,c) => c.data.localeCompare(a.data)).slice(0, bq ? 20 : 200);
-    avisoSec = (retroLib() ? '<b>Lançamento de dias anteriores autorizado até '+retroAte()+'.</b> ' : '') + (bq ? 'Consultas encontradas para a busca (até 20).' : b ? 'Digite pelo menos 3 letras do nome do paciente ou do responsável.' : 'Consultas de hoje e notas pendentes. Para ver as consultas de um paciente, busque pelo nome.'); }
+    avisoSec = (bq ? 'Consultas encontradas para a busca (até 20).' : b ? 'Digite pelo menos 3 letras do nome do paciente ou do responsável.' : 'Consultas de hoje e notas pendentes. Para ver as consultas de um paciente, busque pelo nome.'); }
   const sum = a => a.reduce((s,l)=>s+Number(l.valor),0);
   const porTipo = Object.keys(TIPOS_CONS).map(k => `${TIPOS_CONS[k]}: <b>${L.filter(l=>l.consulta_tipo===k).length}</b>`).join(' · ');
   const nAt = Object.keys(CQ).filter(k => k!=='busca' && k!=='preset' && k!=='de' && k!=='ate' && CQ[k]!==CQ0[k]).length;
