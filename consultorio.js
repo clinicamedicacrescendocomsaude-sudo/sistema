@@ -151,11 +151,11 @@ window.formConsulta = (id, pre={}) => {
   const ed = id ? byId(S.lanc,id) : null;
   // secretária: consulta de dia anterior fica só para consulta e emissão da nota
   const sec = !ehDono(), travada = sec && !!ed && ed.data < hoje(), podeValor = !sec || pode('consultas','valor');
-  const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:true}, pre);
+  const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:false}, pre);
   const nfSis = ed && ed.nf_emitida && nfEmitidaPeloSistema(ed);
   const optPac = sel => '<option value="">Escolha o paciente</option>' + listaPacientes().filter(p=>p.ativo!==false||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.nascimento?' · '+idadeTxt(p.nascimento):''}</option>`).join('');
   const sitIni = ed ? (ed.pago ? (Number(ed.valor)>0?'pago':'zero') : 'aberto') : 'pago';
-  const nfIni = ed ? (ed.nf_emitida ? 'fora' : 'nao') : 'agora';
+  const nfIni = ed ? (ed.nf_emitida ? 'fora' : 'nao') : (pre.declarado ? 'agora' : 'nao');
   abrirModal(`<h3>${ed?'Editar':'Nova'} consulta</h3>
   <div class="fgrid">
     <label class="f s3"><span>Paciente</span><div style="display:flex;gap:8px;width:100%"><select id="cqPac" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:7px">${optPac(l.cliente_id)}</select><button class="btn sm" type="button" id="cqPacNovo">Novo paciente</button></div></label>
@@ -209,18 +209,20 @@ window.formConsulta = (id, pre={}) => {
     $('#cqFormaW').classList.toggle('hidden', s!=='pago');
     $('#cqFiscal').classList.toggle('hidden', !temValor); $('#cqDeclW').classList.toggle('hidden', !temValor);
     const decl = $('#cqDecl').value==='sim';
-    $('#cqNfW').classList.toggle('hidden', !temValor || !decl);
+    $('#cqNfW').classList.toggle('hidden', !temValor);
     if(!nfSis) [...$('#cqNf').options].forEach(o=>{ if(o.value==='agora') o.disabled = s!=='pago'; });
     const nf = nfSis ? 'sis' : $('#cqNf').value;
-    $('#cqNfNumW').classList.toggle('hidden', !temValor || !decl || nf!=='fora');
-    $('#cqTomW').classList.toggle('hidden', !temValor || !decl || !['agora','sis'].includes(nf)); };
+    $('#cqNfNumW').classList.toggle('hidden', !temValor || nf!=='fora');
+    $('#cqTomW').classList.toggle('hidden', !temValor || !['agora','sis'].includes(nf)); };
   $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b || nfSis || travada) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
   $('#cqAt').onchange = () => { pintaPrecos(); valorManual=false; sugerir(); };
   $('#cqPac').onchange = () => { pintaPrecos(); $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=false; sugerir(); };
   $('#cqData').onchange = sugerir;
   $('#cqValor').oninput = () => { valorManual=true; if(Number($('#cqValor').value)>0 && $('#cqSit').value==='zero') $('#cqSit').value='pago'; ajusta(); };
   $('#cqSit').onchange = () => { if($('#cqSit').value==='zero') $('#cqValor').value='0.00'; ajusta(); };
-  $('#cqDecl').onchange = ajusta; if(!nfSis) $('#cqNf').onchange = () => { ajusta(); if($('#cqNf').value==='fora') $('#cqNfNum').focus(); };
+  // padrão: não declarado; escolher emitir (ou nota já emitida) passa para declarado, e o contrário tira a nota
+  $('#cqDecl').onchange = () => { if(!nfSis && $('#cqDecl').value==='nao' && ['agora','fora'].includes($('#cqNf').value)) $('#cqNf').value='nao'; ajusta(); };
+  if(!nfSis) $('#cqNf').onchange = () => { if(['agora','fora'].includes($('#cqNf').value)) $('#cqDecl').value='sim'; ajusta(); if($('#cqNf').value==='fora') $('#cqNfNum').focus(); };
   $('#cqTom').onchange = () => { if($('#cqTom').value!=='__outro') return; const est=lerForm();
     formResponsavel(null, novo => { const p=pac(); if(p){ const ex=(p.responsaveis_extra||[]).concat([{id:novo.id,parentesco:''}]);
         sb.from('clientes').update({responsaveis_extra:ex}).eq('id',p.id).then(()=>{ p.responsaveis_extra=ex; }); }
