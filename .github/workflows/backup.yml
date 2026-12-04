@@ -47,3 +47,27 @@ jobs:
           name: backup-${{ github.run_number }}
           path: backup.json.gz.enc
           retention-days: 90
+      - name: Enviar por e-mail
+        env:
+          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+          EMAIL_CLINICA: clinicamedicacrescendocomsaude@gmail.com
+          RUN: ${{ github.run_number }}
+        shell: python
+        run: |
+          import os, smtplib, ssl, datetime
+          from email.message import EmailMessage
+          senha = os.environ.get("GMAIL_SENHA_APP", "").replace(" ", "")
+          if not senha:
+              print("::warning::Falta o segredo GMAIL_SENHA_APP: o backup ficou só no GitHub, sem envio por e-mail."); raise SystemExit(0)
+          de = os.environ["EMAIL_CLINICA"]
+          hoje = (datetime.datetime.utcnow() - datetime.timedelta(hours=3)).strftime("%d/%m/%Y")
+          m = EmailMessage()
+          m["Subject"] = f"Backup do sistema do consultório - {hoje}"
+          m["From"] = de; m["To"] = de
+          m.set_content(f"Backup automático do sistema do consultório de {hoje} (cópia nº {os.environ['RUN']}).\n\n"
+                        "O arquivo está cifrado com a senha de backup (BACKUP_SENHA). Guarde este e-mail; para restaurar, use o arquivo anexo e a senha.")
+          dados = open("backup.json.gz.enc", "rb").read()
+          m.add_attachment(dados, maintype="application", subtype="octet-stream", filename=f"backup-consultorio-{hoje.replace('/', '-')}.json.gz.enc")
+          with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=60) as s:
+              s.login(de, senha); s.send_message(m)
+          print("Backup enviado para", de, "(", len(dados), "bytes )")
