@@ -1,0 +1,57 @@
+name: Diagnostico certificado Emissor
+on:
+  workflow_dispatch:
+    inputs:
+      cpf:
+        description: CPF para testar a consulta
+        required: true
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx cryptography
+      - name: Login com certificado e consulta de CPF
+        env:
+          NFSE_PFX_B64: ${{ secrets.NFSE_PFX_B64 }}
+          NFSE_PFX_SENHA: ${{ secrets.NFSE_PFX_SENHA }}
+          CPF: ${{ inputs.cpf }}
+        shell: python
+        run: |
+          import os, base64, re, tempfile, datetime, httpx
+          from urllib.parse import urljoin
+          from cryptography.hazmat.primitives.serialization import pkcs12, Encoding, PrivateFormat, NoEncryption
+          b = base64.b64decode("".join(os.environ["NFSE_PFX_B64"].split()))
+          k, c, extra = pkcs12.load_key_and_certificates(b, os.environ["NFSE_PFX_SENHA"].encode())
+          d = tempfile.mkdtemp(); cp = d + "/c.pem"; kp = d + "/k.pem"
+          open(cp, "wb").write(c.public_bytes(Encoding.PEM) + b"".join(x.public_bytes(Encoding.PEM) for x in (extra or [])))
+          open(kp, "wb").write(k.private_bytes(Encoding.PEM, PrivateFormat.TraditionalOpenSSL, NoEncryption()))
+          UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+          cli = httpx.Client(cert=(cp, kp), follow_redirects=False, headers={"User-Agent": UA, "Accept-Language": "pt-BR,pt;q=0.9"}, timeout=40)
+          def passo(url, n=10):
+              r = None
+              for i in range(n):
+                  r = cli.get(url)
+                  print(i, r.status_code, url, "-> loc:", r.headers.get("location"))
+                  for h in r.headers.get_list("set-cookie"):
+                      print("     set-cookie:", h.split("=")[0], "|", ";".join(p.strip() for p in h.split(";")[1:] if not p.strip().lower().startswith("expires")))
+                  if r.status_code in (301, 302, 303, 307, 308):
+                      url = urljoin(url, r.headers["location"]); continue
+                  break
+              return r, url
+          r, fim = passo("https://certificado.nfse.gov.br/EmissorNacional/Certificado")
+          t = re.search(r"<title>(.*?)</title>", r.text, re.S)
+          print("final:", fim, r.status_code, "title:", t and t.group(1).strip())
+          print("cookies no jar:", [(x.name, x.domain, x.path) for x in cli.cookies.jar])
+          dia = (datetime.datetime.utcnow() - datetime.timedelta(hours=3)).date().isoformat()
+          api = f"https://www.nfse.gov.br/EmissorNacional/api/EmissaoDPS/RecuperarInfoInscricao/{os.environ['CPF']}?data={dia}"
+          hx = {"X-Requested-With": "XMLHttpRequest", "Accept": "application/json, text/javascript, */*; q=0.01", "Referer": "https://www.nfse.gov.br/EmissorNacional/DPS/Pessoas"}
+          a = cli.get(api, headers=hx)
+          print("API com certificado:", a.status_code, a.headers.get("location"), a.text[:300])
+          # mesma consulta só com os cookies (sem certificado), como faria o servidor do sistema
+          sem = httpx.Client(follow_redirects=False, headers={"User-Agent": UA}, timeout=40)
+          for x in cli.cookies.jar: sem.cookies.set(x.name, x.value, domain=x.domain, path=x.path)
+          a2 = sem.get(api, headers=hx)
+          print("API só com cookies:", a2.status_code, a2.headers.get("location"), a2.text[:300])
