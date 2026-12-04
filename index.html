@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dra. Dalila Soares · Pediatria</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Crect%20width%3D%22100%22%20height%3D%22100%22%20rx%3D%2222%22%20fill%3D%22%234D63A8%22/%3E%3Cg%20transform%3D%22translate%2826%208%29%20scale%28.85%29%22%20fill%3D%22%23fff%22%3E%3Cg%20transform%3D%22translate%28-29.5%20-5.5%29%22%3E%3Ccircle%20cx%3D%2237%22%20cy%3D%2219%22%20r%3D%227.5%22/%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2213%22%20r%3D%225.5%22/%3E%3Ccircle%20cx%3D%2260.5%22%20cy%3D%2213.5%22%20r%3D%224.8%22/%3E%3Ccircle%20cx%3D%2269%22%20cy%3D%2218.5%22%20r%3D%224.2%22/%3E%3Ccircle%20cx%3D%2275%22%20cy%3D%2226%22%20r%3D%223.6%22/%3E%3Cpath%20d%3D%22M53%2031%20C66%2031%2074%2040%2073%2053%20C72%2064%2067%2072%2066%2082%20C65%2096%2059%20105%2049%20105%20C39%20105%2035%2097%2036%2088%20C37%2079%2040%2073%2039%2065%20C38%2058%2033%2053%2033%2045%20C33%2036%2042%2031%2053%2031%20Z%22/%3E%3Cpath%20fill%3D%22%23F0A98C%22%20d%3D%22M53%2060%20C47.5%2056%2044.5%2053%2044.5%2050%20C44.5%2047.6%2046.4%2046%2048.4%2046%20C50.2%2046%2051.4%2047%2053%2049%20C54.6%2047%2055.8%2046%2057.6%2046%20C59.6%2046%2061.5%2047.6%2061.5%2050%20C61.5%2053%2058.5%2056%2053%2060%20Z%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
+<meta name="theme-color" content="#2E3F75">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@300;350;400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link rel="stylesheet" href="estilo.css?v=1">
+</head>
+<body>
+<svg style="display:none" aria-hidden="true"><symbol id="pe" viewBox="29.5 5.5 49.1 99.5"><g fill="currentColor"><circle cx="37" cy="19" r="7.5"/><circle cx="50" cy="13" r="5.5"/><circle cx="60.5" cy="13.5" r="4.8"/><circle cx="69" cy="18.5" r="4.2"/><circle cx="75" cy="26" r="3.6"/><path d="M53 31 C66 31 74 40 73 53 C72 64 67 72 66 82 C65 96 59 105 49 105 C39 105 35 97 36 88 C37 79 40 73 39 65 C38 58 33 53 33 45 C33 36 42 31 53 31 Z"/></g><path fill="#F0A98C" d="M53 60 C47.5 56 44.5 53 44.5 50 C44.5 47.6 46.4 46 48.4 46 C50.2 46 51.4 47 53 49 C54.6 47 55.8 46 57.6 46 C59.6 46 61.5 47.6 61.5 50 C61.5 53 58.5 56 53 60 Z"/></symbol></svg>
+
+<!-- LOGIN -->
+<div id="login" class="hidden">
+  <div class="login-marca">
+    <h2>Cuidado em cada passo.</h2>
+    <p><span class="coracao"></span>Notas fiscais e cadastro de pacientes do consultório, num só lugar.</p>
+    <svg class="simb" style="color:#fff" aria-hidden="true"><use href="#pe"/></svg>
+  </div>
+  <div class="login-lado"><div class="login-box">
+    <div class="lockup" role="img" aria-label="Dra. Dalila Soares, Pediatria"><svg aria-hidden="true"><use href="#pe"/></svg><div><div class="ln">Dra. Dalila Soares</div><div class="ls">PEDIATRIA</div><div class="lr">CRM-MG 60.766 · RQE 37227</div></div></div>
+    <h1>Acesso ao sistema</h1>
+    <p>Entre com seu e-mail e senha.</p>
+    <form id="loginForm">
+      <label class="f"><span>E-mail</span><input type="email" id="lEmail" required autocomplete="email"></label>
+      <label class="f"><span>Senha</span><input type="password" id="lSenha" required minlength="6" autocomplete="current-password"></label>
+      <button class="btn pri full" type="submit" id="lBtn">Entrar</button>
+      <div class="err" id="lErr"></div>
+      <p style="margin:14px 0 0;font-size:13px;text-align:center"><a href="#" id="lEsqueci">Esqueci minha senha</a></p>
+      <p class="muted" style="margin:10px 0 0;font-size:12px;text-align:center">Acesso somente por convite do consultório.</p>
+    </form>
+  </div></div>
+</div>
+
+<!-- APP -->
+<div id="app" class="hidden"><div id="menuBg"></div>
+  <aside>
+    <div class="brand"><svg style="color:#fff;width:26px;height:52px;flex-shrink:0" aria-hidden="true"><use href="#pe"/></svg><div>Dra. Dalila Soares<small>PEDIATRIA</small></div></div>
+    <button class="emitir" id="btnEmitirLado" type="button">+ Emitir nota</button>
+    <nav id="nav"></nav>
+    <div class="foot"><div id="userEmail"></div><a id="minhaSenha">Alterar senha</a> · <a id="logout">Sair</a></div>
+  </aside>
+  <main>
+    <div class="topbar">
+      <button class="btn" id="btnMenu" type="button" aria-label="Abrir menu">☰</button>
+      <h2 id="title"></h2>
+      <div id="topExtra"></div>
+    </div>
+    <div id="view"></div>
+  </main>
+</div>
+
+<div id="modal" class="hidden"><div class="modal-box" id="modalBox"></div></div>
+<div id="toast" role="status"></div>
+
+<script src="config.js?v=1"></script>
+<script src="danfse.js?v=1"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
