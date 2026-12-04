@@ -178,7 +178,7 @@ window.formConsulta = (id, pre={}) => {
   <div class="modal-actions">${ed?'<button class="btn danger" id="cqDel" style="margin-right:auto">Excluir</button>':''}<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="cqOk">Salvar</button></div>`, {largo:true});
   $('#cqSit').value = sitIni; if(!nfSis) $('#cqNf').value = nfIni;
   let tipo = l.consulta_tipo, valorManual = !!ed;
-  $('#cqAt').value = l.atendimento || byId(S.clientes,l.cliente_id)?.atendimento || 'particular';
+  $('#cqAt').value = l.atendimento || 'particular';
   const pac = () => byId(S.clientes, $('#cqPac').value);
   const at = () => $('#cqAt').value;
   const pintaPrecos = () => document.querySelectorAll('#cqTipo small[data-p]').forEach(s => { const k=s.dataset.p, v=precoTabela(k, at());
@@ -216,7 +216,7 @@ window.formConsulta = (id, pre={}) => {
     $('#cqTomW').classList.toggle('hidden', !temValor || !decl || !['agora','sis'].includes(nf)); };
   $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b || nfSis || travada) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
   $('#cqAt').onchange = () => { pintaPrecos(); valorManual=false; sugerir(); };
-  $('#cqPac').onchange = () => { const p=pac(); if(p?.atendimento) $('#cqAt').value=p.atendimento; pintaPrecos(); $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=false; sugerir(); };
+  $('#cqPac').onchange = () => { pintaPrecos(); $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=false; sugerir(); };
   $('#cqData').onchange = sugerir;
   $('#cqValor').oninput = () => { valorManual=true; if(Number($('#cqValor').value)>0 && $('#cqSit').value==='zero') $('#cqSit').value='pago'; ajusta(); };
   $('#cqSit').onchange = () => { if($('#cqSit').value==='zero') $('#cqValor').value='0.00'; ajusta(); };
@@ -260,7 +260,6 @@ window.formConsulta = (id, pre={}) => {
     try{ if(ed){ await q(sb.from('lancamentos').update(row).eq('id',ed.id)); Object.assign(ed,row); salvo=ed; }
       else { const d=await q(sb.from('lancamentos').insert(row).select()); S.lanc.unshift(d[0]); salvo=d[0]; }
     }catch(e){ $('#cqOk').disabled=false; return; }
-    if(p.atendimento!==row.atendimento && row.atendimento){ sb.from('clientes').update({atendimento:row.atendimento}).eq('id',p.id).then(()=>{ p.atendimento=row.atendimento; }); }
     const emitir = !nfSis && decl && nf==='agora' && s==='pago' && !salvo.nf_emitida;
     modalSujo=false; fecharModal(); toast('Consulta salva.'); render();
     if(emitir) setTimeout(()=>emitirNfse(salvo.id), 300);
@@ -279,7 +278,6 @@ VIEWS.pacientes = () => {
   const P = PQ.aba==='pac';
   const sel = (k, opts) => `<select onchange="PQ['${k}']=this.value;VIEWS.pacientes()">${opts.map(([v,t])=>`<option value="${v}" ${PQ[k]===v?'selected':''}>${t}</option>`).join('')}</select>`;
   let C = (P ? listaPacientes() : responsaveis()).filter(c => PQ.ativo==='' || String(c.ativo!==false?1:0)===PQ.ativo);
-  if(P && PQ.atend) C = C.filter(c => (c.atendimento||'particular')===PQ.atend);
   const h=hoje();
   if(PQ.aniv==='mes') C = C.filter(c => c.nascimento && c.nascimento.slice(5,7)===h.slice(5,7));
   else if(PQ.aniv==='semana') C = C.filter(c => { if(!c.nascimento) return false; for(let i=0;i<=7;i++){ if(addMeses(h,0)&&ymd(i).slice(5)===c.nascimento.slice(5)) return true; } return false; });
@@ -297,16 +295,15 @@ VIEWS.pacientes = () => {
     ${pode('clientes','editar')?`<button class="btn pri" onclick="${P?'formPaciente()':'formResponsavel()'}">+ ${P?'Paciente':'Responsável'}</button>`:''}</div>
   ${caixaFiltros('pac', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
     ${sel('ativo', [['1','Ativos'],['0','Inativos'],['','Ativos e inativos']])}
-    ${P?sel('atend', [['','Particular e Cartão Serra'],['particular','Só particular'],['cartao_serra','Só Cartão Serra']]):''}
     ${P?sel('aniv', [['','Aniversário: todos'],['mes','Aniversariantes do mês'],['semana','Aniversário nos próximos 7 dias']]):''}
-    <span class="muted">Ordenar</span>${sel('ordem', P?[['nome','Nome (A-Z)'],['recente','Consulta mais recente'],['cad','Cadastro mais recente']]:[['nome','Nome (A-Z)'],['cad','Cadastro mais recente']])}</div></div>`, (PQ.ativo!=='1')+(!!PQ.atend)+(!!PQ.aniv))}
+    <span class="muted">Ordenar</span>${sel('ordem', P?[['nome','Nome (A-Z)'],['recente','Consulta mais recente'],['cad','Cadastro mais recente']]:[['nome','Nome (A-Z)'],['cad','Cadastro mais recente']])}</div></div>`, (PQ.ativo!=='1')+(!!PQ.aniv))}
   <div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:72vh"><table><thead><tr>
-  ${P?'<th>Paciente</th><th>Idade</th><th>Responsáveis</th><th>Telefone</th><th>Atendimento</th><th>Última consulta</th><th class="num">Consultas</th>'
+  ${P?'<th>Paciente</th><th>Idade</th><th>Responsáveis</th><th>Telefone</th><th>Última consulta</th><th class="num">Consultas</th>'
      :'<th>Responsável</th><th>CPF</th><th>Telefone</th><th>E-mail</th><th>Pacientes</th>'}</tr></thead><tbody>
   ${C.map(c => { if(P){ const rs=respsDoPac(c), u=ult(c), tel=rs[0]?.c.telefone||c.telefone||'';
       return `<tr style="cursor:pointer" onclick="abrirCliente('${c.id}')"><td><b>${esc(c.nome)}</b>${c.ativo===false?' <span class="pill neu">inativo</span>':''}${!rs.length?' <span class="pill late">sem responsável</span>':''}</td>
       <td>${c.nascimento?idadeTxt(c.nascimento):''}</td><td>${rs.map(r=>esc(r.c.nome)+(r.par?' <span class="muted">('+esc(r.par)+')</span>':'')).join('<br>')}</td><td>${esc(tel)}</td>
-      <td>${ATEND[c.atendimento||'particular']}</td><td>${u?fdata(u.data)+' <span class="muted">'+TIPOS_CONS[u.consulta_tipo].toLowerCase()+'</span>':''}</td><td class="num">${consDoPac(c.id).length||''}</td></tr>`; }
+      <td>${u?fdata(u.data)+' <span class="muted">'+TIPOS_CONS[u.consulta_tipo].toLowerCase()+'</span>':''}</td><td class="num">${consDoPac(c.id).length||''}</td></tr>`; }
     const ps=pacsDoResp(c.id);
     return `<tr style="cursor:pointer" onclick="abrirCliente('${c.id}')"><td><b>${esc(c.nome)}</b>${c.ativo===false?' <span class="pill neu">inativo</span>':''}</td><td>${esc(c.documento||'')}</td><td>${esc(c.telefone||'')}</td><td>${esc(c.email||'')}</td><td>${ps.map(x=>esc(x.nome)).join(', ')}</td></tr>`; }).join('')
     || `<tr><td colspan="7" class="empty">Nenhum ${P?'paciente':'responsável'} com esses filtros.</td></tr>`}
@@ -327,7 +324,7 @@ VIEWS.paciente = () => {
     <div class="grid g2"><div>
       <div class="card"><div style="font-size:22px;font-weight:600;margin-bottom:10px">${esc(c.nome)}${c.ativo===false?' <span class="pill neu">inativo</span>':''}</div>
         ${campo('Nascimento', c.nascimento ? fdata(c.nascimento)+' · '+idadeTxt(c.nascimento) : '')}${campo('Sexo', c.genero==='F'?'Feminino':c.genero==='M'?'Masculino':'')}
-        ${campo('CPF', esc(c.documento||''))}${campo('Atendimento', ATEND[c.atendimento||'particular'] + (c.carteirinha?' · carteirinha '+esc(c.carteirinha):''))}
+        ${campo('CPF', esc(c.documento||''))}${campo('Nº do Cartão Serra', esc(c.carteirinha||''))}
         ${campo('Como conheceu', esc([c.origem_cliente, c.indicado_por].filter(Boolean).join(' · ')))}${campo('Observações', esc(c.obs||''))}</div>
       <div class="card" style="margin-top:14px"><h3>Responsáveis</h3>${rs.map(r=>`<div class="list-item" style="cursor:pointer" onclick="abrirCliente('${r.c.id}')"><span class="grow"><b>${esc(r.c.nome)}</b>${r.par?' <span class="muted">('+esc(r.par)+')</span>':''}${r.principal?' <span class="pill ok" style="font-size:11px">principal: recebe a nota</span>':''}<br><span class="muted">${esc(r.c.documento||'sem CPF')}${r.c.telefone?' · '+esc(r.c.telefone):''}</span></span></div>`).join('') || '<div class="empty">Nenhum responsável. Edite o cadastro para incluir quem recebe a nota.</div>'}</div>
     </div><div>
@@ -372,9 +369,8 @@ window.formPaciente = (id, aoSalvar, pre={}) => {
     <div></div>
     <div class="s4" id="ppExtras" style="display:grid;gap:6px;margin-bottom:6px"></div>
     <div class="s4" style="margin-bottom:10px"><button type="button" class="btn sm" id="ppExtraMais">+ outro responsável</button></div>
-    <div class="s4 muted" style="font-size:12px;text-transform:uppercase;margin:6px 0 6px;border-top:1px solid var(--line);padding-top:10px">Atendimento</div>
-    <label class="f"><span>Atendimento</span><select id="ppAt">${Object.entries(ATEND).map(([k,t])=>`<option value="${k}" ${(c.atendimento||'particular')===k?'selected':''}>${t}</option>`).join('')}</select></label>
-    <label class="f" id="ppCartW"><span>Nº do Cartão Serra</span><input id="ppCart" value="${esc(c.carteirinha||'')}"></label>
+    <div class="s4 muted" style="font-size:12px;text-transform:uppercase;margin:6px 0 6px;border-top:1px solid var(--line);padding-top:10px">Outros dados</div>
+    <label class="f" id="ppCartW"><span>Nº do Cartão Serra (se tiver)</span><input id="ppCart" value="${esc(c.carteirinha||'')}"></label>
     <label class="f"><span>Como conheceu</span><select id="ppOrig"><option value="">—</option>${ORIGENS_CONS.concat(c.origem_cliente&&!ORIGENS_CONS.includes(c.origem_cliente)?[c.origem_cliente]:[]).map(o=>`<option ${c.origem_cliente===o?'selected':''}>${o}</option>`).join('')}</select></label>
     <label class="f"><span>Indicado por</span><input id="ppInd" value="${esc(c.indicado_por||'')}"></label>
     <label class="f s3"><span>Observações (administrativas, sem dados clínicos)</span><input id="ppObs" value="${esc(c.obs||'')}" placeholder="Ex.: prefere horário da manhã"></label>
@@ -393,13 +389,12 @@ window.formPaciente = (id, aoSalvar, pre={}) => {
   extras.forEach(addExtra);
   $('#ppExtraMais').onclick = () => addExtra();
   const idade = () => { const v=$('#ppNasc').value; $('#ppIdade').textContent = v ? 'Idade: '+idadeTxt(v) : ''; };
-  const cart = () => $('#ppCartW').classList.toggle('hidden', $('#ppAt').value!=='cartao_serra');
-  $('#ppNasc').oninput = idade; $('#ppAt').onchange = cart; idade(); cart();
+  $('#ppNasc').oninput = idade; idade();
   $('#ppCpf').onblur = () => { const v=$('#ppCpf').value, t=tipoDoc(v); $('#ppCpf').value=mascaraDoc(v);
     $('#ppCpfSt').innerHTML = !v ? '' : t==='cpf' ? '<span style="color:var(--ok)">✓ CPF válido</span>' : '<span class="neg">CPF inválido</span>'; };
   const coletar = () => ({nome:$('#ppNome').value, nascimento:$('#ppNasc').value, genero:$('#ppSexo').value, documento:$('#ppCpf').value, representante_id:$('#ppResp').value, representante_qualidade:$('#ppPar').value,
     responsaveis_extra:[...document.querySelectorAll('#ppExtras .ppX')].map(d=>({id:d.querySelector('.ppXr').value, parentesco:d.querySelector('.ppXp').value})).filter(x=>x.id),
-    atendimento:$('#ppAt').value, carteirinha:$('#ppCart').value, origem_cliente:$('#ppOrig').value, indicado_por:$('#ppInd').value, obs:$('#ppObs').value, ativo:$('#ppAtivo').checked});
+    carteirinha:$('#ppCart').value, origem_cliente:$('#ppOrig').value, indicado_por:$('#ppInd').value, obs:$('#ppObs').value, ativo:$('#ppAtivo').checked});
   $('#ppRespNovo').onclick = () => { const est=coletar(); formResponsavel(null, novo => { formPaciente(id, aoSalvar, {...pre, ...est, representante_id:novo.id}); }); };
   if(!id && pre.nome!==undefined){ /* reaberto depois de cadastrar um responsável */ }
   $('#ppOk').onclick = async () => {
@@ -411,7 +406,7 @@ window.formPaciente = (id, aoSalvar, pre={}) => {
     const extras = f.responsaveis_extra.filter((x,i,a)=>x.id!==f.representante_id && a.findIndex(y=>y.id===x.id)===i);
     const row = {perfil:'paciente', tipo:'PF', nome, nascimento:f.nascimento||null, genero:f.genero||null, documento:f.documento?mascaraDoc(f.documento):null,
       representante_id:f.representante_id||null, representante_qualidade:f.representante_qualidade||null, responsaveis_extra:extras,
-      atendimento:f.atendimento, carteirinha:f.atendimento==='cartao_serra'?(f.carteirinha.trim()||null):null, origem_cliente:f.origem_cliente||null, indicado_por:f.indicado_por.trim()||null, obs:f.obs.trim()||null, ativo:f.ativo};
+      carteirinha:f.carteirinha.trim()||null, origem_cliente:f.origem_cliente||null, indicado_por:f.indicado_por.trim()||null, obs:f.obs.trim()||null, ativo:f.ativo};
     let novo;
     if(id){ await q(sb.from('clientes').update(row).eq('id',id)); Object.assign(c,row); novo=c; }
     else { const d=await q(sb.from('clientes').insert(row).select()); S.clientes.push(d[0]); novo=d[0]; }
