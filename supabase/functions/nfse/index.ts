@@ -7,7 +7,7 @@ import { createRemoteJWKSet, jwtVerify } from "npm:jose@5.9.6";
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
 const admin = createClient(URL_SB, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 // "restrita" = produção restrita do governo (testes, sem valor fiscal). Passar a "producao" só com aprovação.
-const AMBIENTE: string = "restrita";
+const AMBIENTE: string = "producao";
 const REPO = "clinicamedicacrescendocomsaude-sudo/sistema";
 const WORKFLOW = "nfse-emitir.yml";
 const AUDIENCIA = "consultorio-nfse";
