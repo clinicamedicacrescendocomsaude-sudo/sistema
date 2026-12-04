@@ -27,7 +27,8 @@ window.NAV_PROC.splice(0, window.NAV_PROC.length,
 /* ---------- configuração (tabela de preços), guardada no cadastro do consultório ---------- */
 const _carregarPrefsOrig = carregarPrefs;
 carregarPrefs = async () => { await _carregarPrefsOrig();
-  try{ const r = await sb.from('escritorio').select('config').maybeSingle(); S.cfgCons = r.data?.config || {}; }catch(e){ S.cfgCons = {}; } };
+  try{ const r = await sb.from('escritorio').select('config').maybeSingle(); S.cfgCons = r.data?.config || {}; }catch(e){ S.cfgCons = {}; }
+  try{ const r = await sb.from('nfse_emissoes').select('lancamento_id,cancel_status').eq('status','emitida'); S.nfSisIds = new Set((r.data||[]).filter(x=>x.cancel_status!=='cancelada').map(x=>x.lancamento_id)); }catch(e){ S.nfSisIds = new Set(); } };
 const prazoRetorno = () => Number(S.cfgCons?.prazo_retorno) || 30;
 const precoTabela = (tipo, at) => { const v = S.cfgCons?.precos?.[at||'particular']?.[tipo]; return v === '' || v == null ? null : Number(v); };
 
@@ -105,7 +106,7 @@ VIEWS.consultas = () => {
     <button class="btn" onclick="Object.assign(CQ,JSON.parse(JSON.stringify(CQ0)),{busca:CQ.busca});render()">Limpar filtros</button></div></div>`, nAt)}
   <div class="card" style="padding:0"><div class="tbl-wrap" style="max-height:70vh"><table id="tblCons"><thead><tr><th>Data</th><th>Paciente</th><th>Tipo</th><th>Atendimento</th><th>Nota em nome de</th><th>Pagamento</th><th class="num">Valor</th><th>Situação</th><th></th></tr></thead><tbody>
   ${L.map(l => { const p=byId(S.clientes,l.cliente_id), t=tomadorDe(l);
-    return `<tr style="cursor:pointer" onclick="formConsulta('${l.id}')"><td>${fdata(l.data)}${l.consulta_hora?' <span class="muted">'+hhmm(l.consulta_hora)+'</span>':''}</td>
+    return `<tr style="cursor:pointer" onclick="formConsulta('${l.id}')"><td>${fdata(l.data)}</td>
     <td><b>${esc(p?.nome||'(paciente excluído)')}</b>${p?.nascimento?'<br><span class="muted" style="font-size:12px">'+idadeTxt(p.nascimento)+'</span>':''}</td>
     <td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}</td><td>${esc(t?.nome||'')}</td><td>${esc(l.forma_pagamento||'')}</td>
     <td class="num">${brl(l.valor)}</td><td>${pillSit(l)} ${pillNf(l)}</td>
@@ -115,8 +116,8 @@ VIEWS.consultas = () => {
 };
 window.exportarConsultas = () => {
   const rows = (window._consFiltradas||[]).map(l => { const p=byId(S.clientes,l.cliente_id), t=tomadorDe(l);
-    return {Data:fdata(l.data), Hora:hhmm(l.consulta_hora), Paciente:p?.nome||'', Nascimento:fdata(p?.nascimento||''), Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'],
-      'Nota em nome de':t?.nome||'', 'CPF do tomador':t?.documento||'', 'Forma de pagamento':l.forma_pagamento||'', Valor:Number(l.valor), Situação:l.pago?(Number(l.valor)>0?'Pago':'Sem custo'):'A receber', 'Nº NF':l.nf_numero||'', Observações:l.obs||''}; });
+    return {Data:fdata(l.data), Paciente:p?.nome||'', Nascimento:fdata(p?.nascimento||''), Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'],
+      'Nota em nome de':t?.nome||'', 'CPF do tomador':t?.documento||'', 'Forma de pagamento':l.forma_pagamento||'', Valor:Number(l.valor), Situação:l.pago?(Number(l.valor)>0?'Pago':'Sem custo'):'A receber', Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||'', Observações:l.obs||''}; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Consultas');
   XLSX.writeFile(wb, 'Consultas.xlsx');
 };
@@ -125,93 +126,118 @@ window.exportarConsultas = () => {
 window.formConsulta = (id, pre={}) => {
   if(!ehDono()){ toast('Só a titular registra consultas.'); return; }
   const ed = id ? byId(S.lanc,id) : null;
-  const l = ed || Object.assign({data:hoje(), consulta_hora:'', consulta_tipo:'primeira', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:''}, pre);
-  const optPac = sel => '<option value="">— escolha o paciente —</option>' + listaPacientes().filter(p=>p.ativo!==false||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.nascimento?' · '+idadeTxt(p.nascimento):''}</option>`).join('');
+  const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:true}, pre);
+  const nfSis = ed && ed.nf_emitida && nfEmitidaPeloSistema(ed);
+  const optPac = sel => '<option value="">Escolha o paciente</option>' + listaPacientes().filter(p=>p.ativo!==false||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.nascimento?' · '+idadeTxt(p.nascimento):''}</option>`).join('');
   const sitIni = ed ? (ed.pago ? (Number(ed.valor)>0?'pago':'zero') : 'aberto') : 'pago';
+  const nfIni = ed ? (ed.nf_emitida ? 'fora' : 'nao') : 'agora';
   abrirModal(`<h3>${ed?'Editar':'Nova'} consulta</h3>
   <div class="fgrid">
-    <label class="f s2"><span>Paciente</span><div class="row"><select id="cqPac" class="grow" style="width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px">${optPac(l.cliente_id)}</select><button class="btn sm" type="button" id="cqPacNovo">Novo</button></div></label>
-    <label class="f"><span>Data</span><input id="cqData" type="date" value="${l.data}"></label>
-    <label class="f"><span>Hora</span><input id="cqHora" type="time" value="${hhmm(l.consulta_hora)}"></label>
-    <div class="f s2"><span>Tipo</span><div class="seg" id="cqTipo">${Object.entries(TIPOS_CONS).map(([k,t])=>`<button type="button" data-t="${k}" class="${l.consulta_tipo===k?'on':''}">${t}</button>`).join('')}</div></div>
-    <div class="f s2"><span>Atendimento</span><div class="seg" id="cqAt">${Object.entries(ATEND).map(([k,t])=>`<button type="button" data-a="${k}">${t}</button>`).join('')}</div></div>
-    <div class="s4 muted" id="cqAviso" style="font-size:13px;margin:-4px 0 10px"></div>
+    <label class="f s3"><span>Paciente</span><div style="display:flex;gap:8px;width:100%"><select id="cqPac" style="flex:1;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:7px">${optPac(l.cliente_id)}</select><button class="btn sm" type="button" id="cqPacNovo">Novo paciente</button></div></label>
+    <label class="f"><span>Data da consulta</span><input id="cqData" type="date" value="${l.data}"></label>
+    <div class="f s4"><span>Tipo de consulta</span><div class="cq-tipos" id="cqTipo">${Object.entries(TIPOS_CONS).map(([k,t])=>`<button type="button" class="cq-tipo${l.consulta_tipo===k?' on':''}" data-t="${k}"><b>${t}</b><small data-p="${k}"></small></button>`).join('')}</div></div>
+    <label class="f"><span>Atendimento</span><select id="cqAt">${Object.entries(ATEND).map(([k,t])=>`<option value="${k}">${t}</option>`).join('')}</select></label>
     <label class="f"><span>Valor (R$)</span><input id="cqValor" type="number" step="0.01" min="0" value="${l.valor}"></label>
     <label class="f"><span>Situação</span><select id="cqSit"><option value="pago">Pago</option><option value="aberto">A receber</option><option value="zero">Sem custo</option></select></label>
     <label class="f" id="cqFormaW"><span>Forma de pagamento</span><select id="cqForma">${FORMAS_CONS.concat(l.forma_pagamento&&!FORMAS_CONS.includes(l.forma_pagamento)?[l.forma_pagamento]:[]).map(f=>`<option ${l.forma_pagamento===f?'selected':''}>${f}</option>`).join('')}</select></label>
-    <label class="f" id="cqTomW"><span>Nota em nome de</span><select id="cqTom"></select></label>
+    <div class="s4 cq-aviso" id="cqAviso"></div>
+    <div class="s4 cq-sec" id="cqFiscal">Nota fiscal</div>
+    <label class="f" id="cqDeclW"><span>Declarado (tributável)?</span><select id="cqDecl"><option value="sim">Sim</option><option value="nao" ${l.declarado===false?'selected':''}>Não</option></select></label>
+    <label class="f" id="cqNfW"><span>Nota fiscal</span><select id="cqNf">${nfSis?'<option value="sis">Emitida pelo sistema</option>':`<option value="agora">Emitir agora pelo sistema</option><option value="fora">Já emitida (informar o número)</option><option value="nao">Não emitir agora</option>`}</select></label>
+    <label class="f hidden" id="cqNfNumW"><span>Nº da nota fiscal</span><input id="cqNfNum" value="${esc(ed?.nf_numero||'')}" placeholder="Ex.: 123"></label>
+    <label class="f s2" id="cqTomW"><span>Nota em nome de</span><select id="cqTom"></select></label>
+    ${nfSis?`<div class="s4" style="font-size:13px;margin:-4px 0 10px">NFS-e nº <b>${esc(ed.nf_numero||'')}</b> emitida pelo sistema, presa a esta consulta. <button type="button" class="btn sm" onclick="baixarDanfse('${ed.id}')">Baixar NF</button> <button type="button" class="btn sm danger" onclick="cancelarNfse('${ed.id}')">Cancelar nota</button></div>`:''}
     <label class="f s4"><span>Observações</span><input id="cqObs" value="${esc(l.obs||'')}" placeholder="Opcional"></label>
-    ${!ed||!ed.nf_emitida?`<label class="chk s4" id="cqNfW"><input type="checkbox" id="cqNf" ${ed?'':'checked'}> Emitir a nota fiscal ao salvar</label>`:`<div class="s4" style="font-size:13px;margin-bottom:8px">NFS-e nº <b>${esc(ed.nf_numero||'')}</b> emitida <button type="button" class="btn sm" onclick="baixarDanfse('${ed.id}')">Baixar NF</button> <button type="button" class="btn sm danger" onclick="cancelarNfse('${ed.id}')">Cancelar nota</button></div>`}
   </div>
   <div class="err" id="cqErr"></div>
   <div class="modal-actions">${ed?'<button class="btn danger" id="cqDel" style="margin-right:auto">Excluir</button>':''}<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="cqOk">Salvar</button></div>`, {largo:true});
-  $('#cqSit').value = sitIni;
-  let tipo = l.consulta_tipo, at = l.atendimento || '', valorManual = !!ed;
+  $('#cqSit').value = sitIni; if(!nfSis) $('#cqNf').value = nfIni;
+  let tipo = l.consulta_tipo, valorManual = !!ed;
+  $('#cqAt').value = l.atendimento || byId(S.clientes,l.cliente_id)?.atendimento || 'particular';
   const pac = () => byId(S.clientes, $('#cqPac').value);
+  const at = () => $('#cqAt').value;
+  const pintaPrecos = () => document.querySelectorAll('#cqTipo small[data-p]').forEach(s => { const k=s.dataset.p, v=precoTabela(k, at());
+    s.textContent = k==='cortesia' ? 'sem custo' : k==='retorno' ? `grátis até ${prazoRetorno()} dias` : (v!=null ? brl(v) : 'sem preço na tabela'); });
   const pintaTom = () => { const p=pac(), atual=$('#cqTom').value || l.tomador_id || '';
     const rs = respsDoPac(p), ids = rs.map(r=>r.c.id);
     let ops = rs.map(r=>`<option value="${r.c.id}">${esc(r.c.nome)}${r.par?' ('+esc(r.par)+')':''}${r.principal?' · principal':''}</option>`).join('');
     if(atual && !ids.includes(atual) && byId(S.clientes,atual)) ops += `<option value="${atual}">${esc(byId(S.clientes,atual).nome)}</option>`;
-    $('#cqTom').innerHTML = (ops || '<option value="">— paciente sem responsável —</option>') + '<option value="__outro">Outro responsável...</option>';
+    $('#cqTom').innerHTML = (ops || '<option value="">Paciente sem responsável</option>') + '<option value="__outro">Outro responsável...</option>';
     $('#cqTom').value = atual && [...$('#cqTom').options].some(o=>o.value===atual) ? atual : (ids[0]||''); };
-  const pintaAt = () => document.querySelectorAll('#cqAt button').forEach(x=>x.classList.toggle('on', x.dataset.a===at));
   const sugerir = () => { const p=pac(), data=$('#cqData').value, av=$('#cqAviso'); let msg='';
-    if(p && !at){ at = p.atendimento || 'particular'; pintaAt(); }
-    let preco = tipo==='cortesia' ? 0 : precoTabela(tipo, at||'particular');
+    if(!tipo){ av.innerHTML=''; ajusta(); return; }
+    let preco = tipo==='cortesia' ? 0 : precoTabela(tipo, at());
     if(tipo==='cortesia') msg = 'Cortesia: sem custo e sem nota fiscal.';
     if(tipo==='retorno' && p){ const u=ultimaCobrada(p.id, data, ed?.id);
-      if(u && diasEntreD(u.data, data) <= prazoRetorno()){ preco=0; msg=`Retorno dentro de ${prazoRetorno()} dias da consulta de ${fdata(u.data)} (${diasEntreD(u.data,data)} dias): sem custo.`; }
-      else { msg = u ? `<span class="neg">Fora do prazo: a última consulta cobrada foi em ${fdata(u.data)} (${diasEntreD(u.data,data)} dias). Confira se o retorno deve ser cobrado.</span>` : '<span class="neg">Não há consulta cobrada anterior deste paciente. Confira o tipo.</span>'; } }
-    if(preco===null && tipo!=='retorno' && tipo!=='cortesia') msg += (msg?' ':'') + 'Sem valor na tabela de preços para este tipo. Digite o valor ou preencha a tabela em Gestão > Tabela de preços.';
+      if(u && diasEntreD(u.data, data) <= prazoRetorno()){ preco=0; msg=`Retorno dentro de ${prazoRetorno()} dias da consulta de ${fdata(u.data)}: sem custo.`; }
+      else msg = u ? `<span class="neg">Fora do prazo: a última consulta cobrada foi em ${fdata(u.data)} (${diasEntreD(u.data,data)} dias). Confira se o retorno deve ser cobrado.</span>` : '<span class="neg">Este paciente não tem consulta cobrada antes. Confira o tipo.</span>'; }
+    if(preco===null && !['retorno','cortesia'].includes(tipo)) msg += (msg?' ':'') + 'Sem valor na tabela de preços: digite o valor.';
     av.innerHTML = msg;
-    if(!valorManual && preco!==null){ $('#cqValor').value = preco ? preco.toFixed(2) : '0.00'; $('#cqSit').value = preco===0 ? 'zero' : ($('#cqSit').value==='zero'?'pago':$('#cqSit').value); }
+    if(!valorManual && preco!==null){ $('#cqValor').value = preco.toFixed(2); $('#cqSit').value = preco===0 ? 'zero' : ($('#cqSit').value==='zero'?'pago':$('#cqSit').value); }
     ajusta(); };
-  const ajusta = () => { const cort = tipo==='cortesia'; if(cort){ $('#cqValor').value='0.00'; $('#cqSit').value='zero'; }
-    $('#cqValor').disabled = cort || !!(ed && ed.nf_emitida); $('#cqSit').disabled = cort;
-    const s=$('#cqSit').value, v=Number($('#cqValor').value)||0;
-    $('#cqFormaW').classList.toggle('hidden', s!=='pago'); $('#cqTomW').classList.toggle('hidden', s==='zero' || v===0);
-    if($('#cqNfW')) $('#cqNfW').classList.toggle('hidden', s!=='pago' || v===0); };
-  $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
-  $('#cqAt').onclick = e => { const b=e.target.closest('button'); if(!b) return; at=b.dataset.a; pintaAt(); valorManual=false; sugerir(); };
-  $('#cqPac').onchange = () => { at=''; $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=!!ed&&false; sugerir(); };
+  const ajusta = () => { const cort = tipo==='cortesia', trava = !!nfSis;
+    if(cort){ $('#cqValor').value='0.00'; $('#cqSit').value='zero'; }
+    $('#cqValor').disabled = cort || trava; $('#cqSit').disabled = cort;
+    const s=$('#cqSit').value, v=Number($('#cqValor').value)||0, temValor = s!=='zero' && v>0;
+    $('#cqFormaW').classList.toggle('hidden', s!=='pago');
+    $('#cqFiscal').classList.toggle('hidden', !temValor); $('#cqDeclW').classList.toggle('hidden', !temValor);
+    const decl = $('#cqDecl').value==='sim';
+    $('#cqNfW').classList.toggle('hidden', !temValor || !decl);
+    if(!nfSis && s==='aberto' && $('#cqNf').value==='agora') $('#cqNf').value='nao';
+    if(!nfSis) [...$('#cqNf').options].forEach(o=>{ if(o.value==='agora') o.disabled = s!=='pago'; });
+    const nf = nfSis ? 'sis' : $('#cqNf').value;
+    $('#cqNfNumW').classList.toggle('hidden', !temValor || !decl || nf!=='fora');
+    $('#cqTomW').classList.toggle('hidden', !temValor || !decl || !['agora','sis'].includes(nf)); };
+  $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b || nfSis) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
+  $('#cqAt').onchange = () => { pintaPrecos(); valorManual=false; sugerir(); };
+  $('#cqPac').onchange = () => { const p=pac(); if(p?.atendimento) $('#cqAt').value=p.atendimento; pintaPrecos(); $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=false; sugerir(); };
   $('#cqData').onchange = sugerir;
   $('#cqValor').oninput = () => { valorManual=true; if(Number($('#cqValor').value)>0 && $('#cqSit').value==='zero') $('#cqSit').value='pago'; ajusta(); };
   $('#cqSit').onchange = () => { if($('#cqSit').value==='zero') $('#cqValor').value='0.00'; ajusta(); };
+  $('#cqDecl').onchange = ajusta; if(!nfSis) $('#cqNf').onchange = () => { ajusta(); if($('#cqNf').value==='fora') $('#cqNfNum').focus(); };
   $('#cqTom').onchange = () => { if($('#cqTom').value!=='__outro') return; const est=lerForm();
     formResponsavel(null, novo => { const p=pac(); if(p){ const ex=(p.responsaveis_extra||[]).concat([{id:novo.id,parentesco:''}]);
         sb.from('clientes').update({responsaveis_extra:ex}).eq('id',p.id).then(()=>{ p.responsaveis_extra=ex; }); }
       formConsulta(id, {...est, tomador_id:novo.id}); }); };
   $('#cqPacNovo').onclick = () => { const est=lerForm(); formPaciente(null, novo => formConsulta(id, {...est, cliente_id:novo.id, tomador_id:''})); };
-  function lerForm(){ return {cliente_id:$('#cqPac').value, data:$('#cqData').value, consulta_hora:$('#cqHora').value, consulta_tipo:tipo, atendimento:at, valor:$('#cqValor').value, forma_pagamento:$('#cqForma').value, obs:$('#cqObs').value, tomador_id:$('#cqTom').value==='__outro'?'':$('#cqTom').value}; }
-  if(at) pintaAt(); pintaTom(); if(ed) ajusta(); else sugerir();
-  if(ed && ed.nf_emitida){ ['cqPac','cqTom','cqValor'].forEach(i=>$('#'+i).disabled=true); $('#cqAviso').innerHTML='Nota já emitida: paciente, valor e tomador não mudam. Para corrigir, cancele a nota e emita de novo.'; }
+  function lerForm(){ return {cliente_id:$('#cqPac').value, data:$('#cqData').value, consulta_tipo:tipo, atendimento:at(), valor:$('#cqValor').value, forma_pagamento:$('#cqForma').value, obs:$('#cqObs').value, declarado:$('#cqDecl').value==='sim', tomador_id:$('#cqTom').value==='__outro'?'':$('#cqTom').value}; }
+  pintaPrecos(); pintaTom(); if(ed) ajusta(); else sugerir();
+  if(nfSis){ ['cqPac','cqTom','cqValor','cqDecl'].forEach(i=>$('#'+i).disabled=true); $('#cqAviso').innerHTML='Nota já emitida: paciente, tipo, valor e tomador não mudam. Para corrigir, cancele a nota e emita de novo.'; }
 
   $('#cqOk').onclick = async () => {
     const p=pac(), data=$('#cqData').value, s=$('#cqSit').value, v=s==='zero'?0:Number($('#cqValor').value);
     if(!p){ $('#cqErr').textContent='Escolha o paciente.'; return; }
+    if(!tipo){ $('#cqErr').textContent='Escolha o tipo de consulta.'; return; }
     if(!dataValida(data)){ $('#cqErr').textContent='Data inválida.'; return; }
     if(!(v>=0) || (s!=='zero' && !(v>0))){ $('#cqErr').textContent='Informe o valor (ou marque "Sem custo").'; return; }
+    const decl = v>0 && $('#cqDecl').value==='sim', nf = nfSis ? 'sis' : $('#cqNf').value;
+    if(decl && nf==='fora' && !$('#cqNfNum').value.trim()){ $('#cqErr').textContent='Informe o número da nota já emitida.'; $('#cqNfNum').focus(); return; }
+    if(decl && nf==='fora'){ const n=$('#cqNfNum').value.trim().replace(/^0+/,''), dup=consultas().find(x=>x.id!==ed?.id && x.nf_emitida && String(x.nf_numero||'').replace(/^0+/,'')===n);
+      if(dup){ $('#cqErr').textContent=`A nota nº ${n} já está ligada à consulta de ${fdata(dup.data)} (${nomeCliPuro(dup.cliente_id)}).`; return; } }
     const tom = $('#cqTom').value && $('#cqTom').value!=='__outro' ? $('#cqTom').value : null;
     const cat = S.categorias.find(c=>c.escopo==='escritorio' && c.tipo==='receita' && /consulta/i.test(c.nome));
     const pago = s!=='aberto';
     const row = {escopo:'escritorio', tipo:'receita', descricao:TIPOS_CONS[tipo]+' · '+p.nome, valor:v, data, vencimento:data, pago,
       data_pagamento: pago ? (ed?.data_pagamento || data) : null, categoria_id: cat?.id || null, cliente_id:p.id, tomador_id:tom,
-      forma_pagamento: s==='pago' ? $('#cqForma').value : (s==='zero' ? null : (ed?.forma_pagamento||null)), declarado: v>0,
-      consulta_tipo:tipo, consulta_hora: $('#cqHora').value || null, atendimento: at || 'particular', obs: $('#cqObs').value.trim() || null};
-    if(ed && ed.nf_emitida){ delete row.valor; delete row.cliente_id; delete row.tomador_id; delete row.descricao; }
+      forma_pagamento: s==='pago' ? $('#cqForma').value : (s==='zero' ? null : (ed?.forma_pagamento||null)), declarado: decl,
+      consulta_tipo:tipo, consulta_hora:null, atendimento: at(), obs: $('#cqObs').value.trim() || null};
+    if(!nfSis){ row.nf_emitida = decl && nf==='fora'; row.nf_numero = row.nf_emitida ? $('#cqNfNum').value.trim() : null; }
+    if(nfSis){ ['valor','cliente_id','tomador_id','descricao','consulta_tipo','declarado'].forEach(k=>delete row[k]); }
     $('#cqOk').disabled = true;
     let salvo;
     try{ if(ed){ await q(sb.from('lancamentos').update(row).eq('id',ed.id)); Object.assign(ed,row); salvo=ed; }
       else { const d=await q(sb.from('lancamentos').insert(row).select()); S.lanc.unshift(d[0]); salvo=d[0]; }
     }catch(e){ $('#cqOk').disabled=false; return; }
     if(p.atendimento!==row.atendimento && row.atendimento){ sb.from('clientes').update({atendimento:row.atendimento}).eq('id',p.id).then(()=>{ p.atendimento=row.atendimento; }); }
-    const emitir = $('#cqNf') && $('#cqNf').checked && s==='pago' && v>0 && !salvo.nf_emitida;
+    const emitir = !nfSis && decl && nf==='agora' && s==='pago' && !salvo.nf_emitida;
     modalSujo=false; fecharModal(); toast('Consulta salva.'); render();
     if(emitir) setTimeout(()=>emitirNfse(salvo.id), 300);
   };
-  if(ed) $('#cqDel').onclick = () => { if(ed.nf_emitida){ toast('Cancele a nota fiscal antes de excluir a consulta.'); return; }
+  if(ed) $('#cqDel').onclick = () => { if(ed.nf_emitida){ toast('Esta consulta tem nota fiscal. Cancele a nota antes de excluir.'); return; }
     confirmar('Excluir esta consulta?', async()=>{ await q(sb.from('lancamentos').delete().eq('id',ed.id)); S.lanc=S.lanc.filter(x=>x.id!==ed.id); fecharModal(); toast('Consulta excluída.'); render(); }); };
 };
+// nota emitida pelo sistema (registro em nfse_emissoes) x número informado à mão
+function nfEmitidaPeloSistema(l){ return !!(S.nfSisIds && S.nfSisIds.has(l.id)); }
 
 /* =====================================================================
    PACIENTES E RESPONSÁVEIS
