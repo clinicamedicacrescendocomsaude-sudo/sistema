@@ -1,0 +1,39 @@
+name: Instalar certificado no servidor
+# Envia o certificado A1 (dos segredos do repositório) ao servidor do sistema,
+# para a busca do nome pelo CPF. Rode de novo sempre que o certificado for renovado.
+on: workflow_dispatch
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  instalar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx cryptography
+      - name: Enviar certificado
+        env:
+          NFSE_PFX_B64: ${{ secrets.NFSE_PFX_B64 }}
+          NFSE_PFX_SENHA: ${{ secrets.NFSE_PFX_SENHA }}
+        shell: python
+        run: |
+          import os, re, base64, httpx
+          from cryptography.hazmat.primitives.serialization import pkcs12, Encoding, PrivateFormat, NoEncryption
+          b = base64.b64decode("".join(os.environ["NFSE_PFX_B64"].split()))
+          k, c, extra = pkcs12.load_key_and_certificates(b, os.environ["NFSE_PFX_SENHA"].encode())
+          cert = (c.public_bytes(Encoding.PEM) + b"".join(x.public_bytes(Encoding.PEM) for x in (extra or []))).decode()
+          key = k.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()).decode()
+          txt = open("config.js", encoding="utf-8").read()
+          url = re.search(r"SUPABASE_URL\s*=\s*'([^']+)'", txt).group(1)
+          chave = re.search(r"SUPABASE_KEY\s*=\s*'([^']+)'", txt).group(1)
+          t = httpx.get(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=consultorio-nfse",
+                        headers={"Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]}, timeout=30).json()["value"]
+          r = httpx.post(url + "/functions/v1/nfse", headers={"apikey": chave, "x-robo-token": t}, timeout=60,
+                         json={"acao": "guardar_certificado", "cert": cert, "key": key,
+                               "titular": c.subject.rfc4514_string(), "validade": c.not_valid_after_utc.date().isoformat()})
+          print(r.status_code, r.text[:300])
+          if r.status_code != 200: raise SystemExit("O servidor recusou o certificado")
+          print("Certificado instalado. Valido ate", c.not_valid_after_utc.date())
