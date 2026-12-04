@@ -1,0 +1,37 @@
+# Emissão e cancelamento de NFS-e acionados pelo sistema (botão "Emitir nota").
+# O sistema manda só o id; o robô busca os dados no servidor com um token de identidade do GitHub.
+# O certificado A1 fica nos segredos do repositório (NFSE_PFX_B64 e NFSE_PFX_SENHA) e nunca é impresso.
+name: NFS-e emitir
+on:
+  workflow_dispatch:
+    inputs:
+      id:
+        description: "Id da nota (gerado pelo sistema)"
+        required: true
+      op:
+        description: "emitir ou cancelar"
+        default: "emitir"
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: nfse
+  cancel-in-progress: false
+jobs:
+  emitir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q signxml cryptography httpx lxml
+      - name: Emitir
+        env:
+          NFSE_PFX_B64: ${{ secrets.NFSE_PFX_B64 }}
+          NFSE_PFX_SENHA: ${{ secrets.NFSE_PFX_SENHA }}
+          NFSE_ID: ${{ inputs.id }}
+          NFSE_OP: ${{ inputs.op }}
+        working-directory: robo
+        run: python emitir.py
