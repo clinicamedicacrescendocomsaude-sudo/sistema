@@ -50,6 +50,7 @@ render = () => { S.area='fin'; montarMenu(); if(S.view==='usuarios' && !ehDono()
 const _carregarPrefsOrig = carregarPrefs;
 carregarPrefs = async () => { await _carregarPrefsOrig();
   try{ const r = await sb.from('escritorio').select('config').maybeSingle(); S.cfgCons = r.data?.config || {}; }catch(e){ S.cfgCons = {}; }
+  if(ehDono()){ try{ const r = await sb.from('consultas_excluidas').select('id',{count:'exact',head:true}); S.nExcluidas = r.count || 0; }catch(e){ S.nExcluidas = 0; } }
   try{ const r = await sb.from('nfse_emissoes').select('lancamento_id,cancel_status').eq('status','emitida'); S.nfSisIds = new Set((r.data||[]).filter(x=>x.cancel_status!=='cancelada').map(x=>x.lancamento_id)); }catch(e){ S.nfSisIds = new Set(); } };
 const prazoRetorno = () => Number(S.cfgCons?.prazo_retorno) || 30;
 const precoTabela = (tipo, at) => { const v = S.cfgCons?.precos?.[at||'particular']?.[tipo]; return v === '' || v == null ? null : Number(v); };
@@ -120,7 +121,7 @@ VIEWS.consultas = () => {
     <div class="card kpi">${kpiHtml('Notas pendentes', L.filter(nfPendente).length, 'pagas e sem nota')}</div>
   </div>`:''}
   <div class="filters"><input placeholder="Buscar paciente, responsável, nº da nota..." value="${esc(CQ.busca)}" data-fid="cqB" oninput="CQ.busca=this.value;clearTimeout(window._cqT);window._cqT=setTimeout(()=>{VIEWS.consultas();const i=document.querySelector('[data-fid=cqB]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)" style="min-width:280px">
-    <span class="grow"></span>${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarConsultas()">Exportar Excel</button>':''}<button class="btn pri" onclick="formConsulta()">+ Consulta</button></div>
+    <span class="grow"></span>${ehDono()?`<button class="btn" onclick="verExcluidas()">Excluídas pela secretária${S.nExcluidas?' ('+S.nExcluidas+')':''}</button>`:''}${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarConsultas()">Exportar Excel</button>':''}<button class="btn pri" onclick="formConsulta()">+ Consulta</button></div>
   ${!tot?`<p class="muted" style="margin:0 0 10px">${avisoSec}</p>`:caixaFiltros('cons', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
     <select onchange="CQ.preset=this.value;render()">${[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].filter(([v])=>tot||['mes','mesant','pers'].includes(v)).map(([v,t])=>`<option value="${v}" ${CQ.preset===v?'selected':''}>${t}</option>`).join('')}</select>
     ${CQ.preset==='pers'?`<input type="date" value="${de}" onchange="CQ.de=this.value;VIEWS.consultas()"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="CQ.ate=this.value;VIEWS.consultas()">`:''}
@@ -270,6 +271,7 @@ window.formConsulta = (id, pre={}) => {
     if(emitir) setTimeout(()=>emitirNfse(salvo.id), 300);
   };
   if(ed && $('#cqDel')) $('#cqDel').onclick = () => { if(ed.nf_emitida){ toast(sec ? 'Acesso negado: consulta com nota fiscal emitida' : 'Esta consulta tem nota fiscal. Cancele a nota antes de excluir.'); return; }
+    if(sec) return excluirComMotivo(ed);
     confirmar('Excluir esta consulta?', async()=>{ await q(sb.from('lancamentos').delete().eq('id',ed.id)); S.lanc=S.lanc.filter(x=>x.id!==ed.id); fecharModal(); toast('Consulta excluída.'); render(); }); };
 };
 // nota emitida pelo sistema (registro em nfse_emissoes) x número informado à mão
@@ -673,3 +675,31 @@ document.addEventListener('input', e => { const t = e.target; if(!(t instanceof 
 /* secretária: recarrega as permissões a cada minuto (autorização temporária dada pela titular vale sem precisar sair e entrar) */
 setInterval(() => { if(!S.membro || !S.user || ehDono()) return;
   sb.from('membros').select('permissoes,ativo').eq('user_id', S.user.id).maybeSingle().then(r => { if(r.data){ const antes = retroLib(); S.membro.permissoes = r.data.permissoes; if(antes !== retroLib() && S.view==='consultas') render(); } }); }, 60000);
+
+/* exclusão pela secretária: motivo obrigatório; fica registrada para a titular, fora dos totais */
+window.excluirComMotivo = ed => {
+  const p = byId(S.clientes, ed.cliente_id);
+  abrirModal(`<h3>Excluir consulta</h3>
+  <p style="margin-top:0">${fdata(ed.data)} · ${esc(p?.nome||'')} · ${TIPOS_CONS[ed.consulta_tipo]} · ${brl(ed.valor)}</p>
+  <label class="f"><span>Motivo da exclusão</span><textarea id="exMot" rows="3" placeholder="Ex.: consulta lançada em duplicidade"></textarea></label>
+  <div class="err" id="exErr"></div>
+  <div class="modal-actions"><button class="btn" onclick="fecharModal()">Voltar</button><button class="btn danger" id="exOk">Excluir consulta</button></div>`);
+  $('#exOk').onclick = async () => { const m = $('#exMot').value.trim();
+    if(m.length < 5){ $('#exErr').textContent = 'Escreva o motivo da exclusão.'; return; }
+    $('#exOk').disabled = true;
+    const r = await sb.rpc('excluir_consulta', {p_id: ed.id, p_motivo: m});
+    if(r.error){ $('#exErr').textContent = r.error.message; $('#exOk').disabled = false; return; }
+    S.lanc = S.lanc.filter(x => x.id !== ed.id); modalSujo = false; fecharModal(); toast('Consulta excluída.'); render(); };
+};
+window.verExcluidas = async () => {
+  const { data, error } = await sb.from('consultas_excluidas').select('*').order('excluida_em', {ascending:false}).limit(500);
+  if(error){ toast(error.message); return; }
+  S.nExcluidas = (data||[]).length;
+  abrirModal(`<h3>Consultas excluídas pela secretária</h3>
+  <p class="muted" style="margin-top:-6px;font-size:13px">Só para consulta: não entram em consultas, totais, painel nem relatórios.</p>
+  <div class="tbl-wrap" style="max-height:60vh"><table><thead><tr><th>Excluída em</th><th>Por</th><th>Consulta</th><th>Paciente</th><th class="num">Valor</th><th>Motivo</th></tr></thead><tbody>
+  ${(data||[]).map(x=>`<tr><td>${new Date(x.excluida_em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})}</td><td>${esc(x.excluida_por_nome||'')}</td>
+    <td>${fdata(x.data)}<br><span class="muted" style="font-size:12px">${TIPOS_CONS[x.tipo]||esc(x.tipo||'')} · ${ATEND[x.atendimento||'particular']||''}</span></td><td>${esc(x.paciente||'')}</td><td class="num">${brl(x.valor||0)}</td><td>${esc(x.motivo)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Nenhuma consulta excluída pela secretária.</td></tr>'}
+  </tbody></table></div>
+  <div class="modal-actions"><button class="btn pri" onclick="fecharModal()">Fechar</button></div>`, {largo:true});
+};
