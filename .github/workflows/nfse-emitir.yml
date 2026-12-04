@@ -32,6 +32,6 @@ jobs:
           NFSE_PFX_SENHA: ${{ secrets.NFSE_PFX_SENHA }}
           NFSE_ID: ${{ inputs.id }}
           NFSE_OP: ${{ inputs.op }}
-          NFSE_PTOTTRIBSN: "6.00"   # % aproximado de tributos do Simples: confirmar com a contadora
+          NFSE_PTOTTRIBSN: "3.00"   # % aproximado de tributos do Simples (informado pela titular)
         working-directory: robo
         run: python emitir.py
