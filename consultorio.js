@@ -27,11 +27,11 @@ const montarMenu = () => { const ver = ehDono() || pode('consultas','relatorios'
     ver && {id:'painel', t:'Painel'},
     {id:'consultas', t:'Consultas'},
     {id:'pacientes', t:'Pacientes e responsáveis'},
-    {id:'notas', t:'Notas fiscais'},
+    ver && {id:'notas', t:'Notas fiscais'},
     ver && {id:'relatorios', t:'Relatórios'},
     {sep:'Gestão'},
     {id:'config', t:'Tabela de preços'}].filter(Boolean));
-  if(!ver && ['painel','relatorios'].includes(S.view)) S.view='consultas'; };
+  if(!ver && ['painel','relatorios','notas'].includes(S.view)) S.view='consultas'; };
 const _renderOrig = render;
 render = () => { S.area='fin'; montarMenu(); if(S.view==='usuarios' && !ehDono()) S.view='consultas'; if(S.view && S.view.startsWith('p_')) S.view = S.view==='p_cliente' ? 'paciente' : 'pacientes';
   _renderOrig();
@@ -99,11 +99,16 @@ VIEWS.consultas = () => {
   if(CQ.nf==='pend') L = L.filter(nfPendente); else if(CQ.nf==='emitida') L = L.filter(l => l.nf_emitida);
   if(b) L = L.filter(l => buscaOk(nomeCliPuro(l.cliente_id)+' '+(tomadorDe(l)?.nome||'')+' '+(l.obs||'')+' '+(l.nf_numero||''), b));
   L.sort((a,c) => (c.data+(c.consulta_hora||'')).localeCompare(a.data+(a.consulta_hora||'')));
+  // secretária: sem filtros nem períodos; vê as consultas de hoje, as notas pendentes e, pela busca, as consultas de um paciente
+  const tot = verTotais(); let avisoSec = '';
+  if(!tot){ const bq = b.length>=3;
+    L = consultas().filter(l => bq ? buscaOk(nomeCliPuro(l.cliente_id)+' '+(tomadorDe(l)?.nome||'')+' '+(l.nf_numero||''), b) : (l.data===hoje() || nfPendente(l)))
+      .sort((a,c) => c.data.localeCompare(a.data)).slice(0, bq ? 20 : 200);
+    avisoSec = bq ? 'Consultas encontradas para a busca (até 20).' : b ? 'Digite pelo menos 3 letras do nome do paciente ou do responsável.' : 'Consultas de hoje e notas pendentes. Para ver as consultas de um paciente, busque pelo nome.'; }
   const sum = a => a.reduce((s,l)=>s+Number(l.valor),0);
   const porTipo = Object.keys(TIPOS_CONS).map(k => `${TIPOS_CONS[k]}: <b>${L.filter(l=>l.consulta_tipo===k).length}</b>`).join(' · ');
   const nAt = Object.keys(CQ).filter(k => k!=='busca' && k!=='preset' && k!=='de' && k!=='ate' && CQ[k]!==CQ0[k]).length;
   const sel = (k, opts, ph) => `<select onchange="CQ['${k}']=this.value;VIEWS.consultas()"><option value="">${ph}</option>${opts.map(([v,t])=>`<option value="${esc(v)}" ${CQ[k]===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
-  const tot = verTotais();
   $('#view').innerHTML = `
   ${tot?`<div class="grid g4" style="margin-bottom:14px">
     <div class="card kpi">${kpiHtml('Consultas', L.length, porTipo)}</div>
@@ -113,7 +118,7 @@ VIEWS.consultas = () => {
   </div>`:''}
   <div class="filters"><input placeholder="Buscar paciente, responsável, nº da nota..." value="${esc(CQ.busca)}" data-fid="cqB" oninput="CQ.busca=this.value;clearTimeout(window._cqT);window._cqT=setTimeout(()=>{VIEWS.consultas();const i=document.querySelector('[data-fid=cqB]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)" style="min-width:280px">
     <span class="grow"></span>${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarConsultas()">Exportar Excel</button>':''}<button class="btn pri" onclick="formConsulta()">+ Consulta</button></div>
-  ${caixaFiltros('cons', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
+  ${!tot?`<p class="muted" style="margin:0 0 10px">${avisoSec}</p>`:caixaFiltros('cons', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
     <select onchange="CQ.preset=this.value;render()">${[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].filter(([v])=>tot||['mes','mesant','pers'].includes(v)).map(([v,t])=>`<option value="${v}" ${CQ.preset===v?'selected':''}>${t}</option>`).join('')}</select>
     ${CQ.preset==='pers'?`<input type="date" value="${de}" onchange="CQ.de=this.value;VIEWS.consultas()"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="CQ.ate=this.value;VIEWS.consultas()">`:''}
     ${sel('tipo', Object.entries(TIPOS_CONS), 'Todos os tipos')}
@@ -553,7 +558,8 @@ const _renderUsu = render;
 render = () => { _renderUsu(); let a=document.getElementById('lnkUsuarios');
   if(!a){ a=document.createElement('a'); a.id='lnkUsuarios'; a.textContent='👤 Usuários'; a.style.cssText='display:block;margin-bottom:6px;cursor:pointer;font-weight:600';
     a.onclick=()=>{ S.view='usuarios'; render(); window.scrollTo(0,0); }; const f=document.querySelector('.foot'); if(f) f.prepend(a); }
-  a.style.display = ehDono() ? 'block' : 'none'; a.classList.toggle('on', S.view==='usuarios'); };
+  a.style.display = ehDono() ? 'block' : 'none'; a.classList.toggle('on', S.view==='usuarios');
+  if(!verTotais() && S.view==='consultas') $('#periodoBox')?.classList.add('hidden'); };
 // cancelar nota e receber consulta de dia anterior: só a titular
 const _cancelarOrig = window.cancelarNfse;
 window.cancelarNfse = id => ehDono() ? _cancelarOrig(id) : toast('Só a titular cancela nota fiscal.');
