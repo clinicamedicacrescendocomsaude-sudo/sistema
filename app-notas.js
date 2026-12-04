@@ -83,7 +83,7 @@ function pintarNotas(){
     const l = x.l, bts = [];
     if(x.e && x.e.nfse_xml) bts.push(`<button class="btn sm" onclick="baixarDanfse('${l.id}')">Baixar NF</button>`);
     else if(x.origem==='fora') bts.push(`<span class="muted" style="font-size:11px;margin-right:4px" title="Nota emitida no portal do governo. Use o botão Buscar notas do portal para trazer o arquivo dela.">sem arquivo</span>`);
-    if(x.sit==='pendente' && ehDono()) bts.push(`<button class="btn sm pri" onclick="emitirNfse('${l.id}')">Emitir</button>`);
+    if(x.sit==='pendente' && (ehDono()||pode('consultas','registrar'))) bts.push(`<button class="btn sm pri" onclick="emitirNfse('${l.id}')">Emitir</button>`);
     bts.push(`<button class="btn sm" onclick="formLanc('${l.id}')">Lançamento</button>`);
     return bts.join(' ');
   };
@@ -92,7 +92,7 @@ function pintarNotas(){
 
   const filtros = caixaFiltros('notas', `<div class="card no-print" style="margin-bottom:14px">
     <div class="filters" style="margin-bottom:8px">
-      ${sel('preset',[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']])}
+      ${sel('preset',[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].filter(([v])=>verTotais()||['mes','mesant','pers'].includes(v)))}
       <input type="date" value="${NF.de}" onchange="relSet('de',this.value,'notas')" title="De"> <span class="muted">a</span> <input type="date" value="${NF.ate}" onchange="relSet('ate',this.value,'notas')" title="Até">
       ${sel('origem',Object.entries(NF_ORIG),'Qualquer origem')}
     </div>
@@ -105,7 +105,7 @@ function pintarNotas(){
       <span class="muted">Ordenar</span>${sel('ordem',[['data_desc','Mais recentes primeiro'],['data','Mais antigas primeiro'],['numero','Nº da nota'],['valor','Maior valor'],['cliente','Paciente (A-Z)']])}
       <span class="grow"></span>
       <button class="btn" onclick="notasLimpar()">Limpar filtros</button>
-      <button class="btn" onclick="exportarNotas()">Exportar Excel</button>
+      ${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarNotas()">Exportar Excel</button>':''}
       <button class="btn" onclick="window.print()">PDF / imprimir</button>
     </div></div>`, nFiltrosNotas());
 
@@ -115,15 +115,15 @@ function pintarNotas(){
     <input id="nfBusca" data-fid="busca-notas" placeholder="Buscar nº da nota, cliente ou descrição..." style="min-width:300px" value="${esc(NF.busca)}" oninput="FILTROS.notas.busca=this.value;relAtualizar('notas')">
     <span class="grow"></span>${ehDono()?'<button class="btn no-print" onclick="importarNotas()" title="Traz do Ambiente Nacional as notas emitidas no portal do governo e liga cada uma ao lançamento com o mesmo número">Buscar notas do portal</button>':''}
   </div>
-  <div class="grid g3" style="margin-bottom:14px">
+  ${verTotais()?`<div class="grid g3" style="margin-bottom:14px">
     <div class="card kpi"><div class="lbl">Notas emitidas</div><div class="val">${brl(soma('emitida'))}</div><div class="sub">${qtd('emitida')} nota(s) · ${perTxt}</div></div>
     <div class="card kpi"><div class="lbl">Recebido sem nota</div><div class="val ${qtd('pendente')?'neg':''}">${brl(soma('pendente'))}</div><div class="sub">${qtd('pendente')} receita(s) declarada(s) aguardando nota</div></div>
     ${temCanc?`<div class="card kpi"><div class="lbl">Canceladas</div><div class="val">${brl(soma('cancelada'))}</div><div class="sub">${qtd('cancelada')} nota(s)</div></div>`:''}
-  </div>
+  </div>`:''}
   <div class="card" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Nº da nota</th><th>Data</th><th>Paciente</th><th>Descrição</th><th>Situação</th><th class="num">Valor</th><th class="no-print"></th></tr></thead><tbody>
   ${L.map(x=>`<tr><td><b>${esc(String(x.numero||'—'))}</b>${origem(x)}</td><td>${fdata(x.data)}</td><td>${esc(nomeCli(x.l.cliente_id))}</td><td>${esc(x.l.descricao||'')}</td><td>${pill(x)}</td><td class="num">${brl(x.l.valor)}</td><td class="num no-print" style="white-space:nowrap">${acoes(x)}</td></tr>`).join('')
     || `<tr><td colspan="7" class="empty">Nada encontrado com esses filtros.</td></tr>`}
-  ${L.length?`<tr><td colspan="5"><b>Total (${L.length})</b></td><td class="num"><b>${brl(L.reduce((t,x)=>t+Number(x.l.valor),0))}</b></td><td class="no-print"></td></tr>`:''}
+  ${L.length&&verTotais()?`<tr><td colspan="5"><b>Total (${L.length})</b></td><td class="num"><b>${brl(L.reduce((t,x)=>t+Number(x.l.valor),0))}</b></td><td class="no-print"></td></tr>`:''}
   </tbody></table></div></div>
   <p class="muted" style="font-size:12px;margin-top:8px">Pendentes: receitas do consultório marcadas como declaradas, já recebidas e sem nota informada. "Emitida fora" indica nota cujo número foi digitado no lançamento.</p>`;
 }

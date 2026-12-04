@@ -84,6 +84,8 @@ window.formLanc = (id, pre={}) => { const l = id && byId(S.lanc,id);
 /* =====================================================================
    CONSULTAS
    ===================================================================== */
+/* totais e métricas de faturamento: só titular ou quem tiver a permissão de gerente */
+const verTotais = () => ehDono() || pode('consultas','relatorios');
 const CQ = {preset:'mes', de:'', ate:'', tipo:'', atend:'', sit:'', forma:'', nf:'', busca:''};
 const CQ0 = JSON.parse(JSON.stringify(CQ));
 VIEWS.consultas = () => {
@@ -101,17 +103,18 @@ VIEWS.consultas = () => {
   const porTipo = Object.keys(TIPOS_CONS).map(k => `${TIPOS_CONS[k]}: <b>${L.filter(l=>l.consulta_tipo===k).length}</b>`).join(' · ');
   const nAt = Object.keys(CQ).filter(k => k!=='busca' && k!=='preset' && k!=='de' && k!=='ate' && CQ[k]!==CQ0[k]).length;
   const sel = (k, opts, ph) => `<select onchange="CQ['${k}']=this.value;VIEWS.consultas()"><option value="">${ph}</option>${opts.map(([v,t])=>`<option value="${esc(v)}" ${CQ[k]===v?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+  const tot = verTotais();
   $('#view').innerHTML = `
-  <div class="grid g4" style="margin-bottom:14px">
+  ${tot?`<div class="grid g4" style="margin-bottom:14px">
     <div class="card kpi">${kpiHtml('Consultas', L.length, porTipo)}</div>
     <div class="card kpi">${kpiHtml('Faturado', brl(sum(L)), L.filter(l=>Number(l.valor)>0).length+' consulta(s) cobrada(s)')}</div>
     <div class="card kpi">${kpiHtml('Valor médio', brl(L.filter(l=>Number(l.valor)>0).length?sum(L)/L.filter(l=>Number(l.valor)>0).length:0), 'por consulta cobrada')}</div>
     <div class="card kpi">${kpiHtml('Notas pendentes', L.filter(nfPendente).length, 'pagas e sem nota')}</div>
-  </div>
+  </div>`:''}
   <div class="filters"><input placeholder="Buscar paciente, responsável, nº da nota..." value="${esc(CQ.busca)}" data-fid="cqB" oninput="CQ.busca=this.value;clearTimeout(window._cqT);window._cqT=setTimeout(()=>{VIEWS.consultas();const i=document.querySelector('[data-fid=cqB]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)" style="min-width:280px">
     <span class="grow"></span>${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarConsultas()">Exportar Excel</button>':''}<button class="btn pri" onclick="formConsulta()">+ Consulta</button></div>
   ${caixaFiltros('cons', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
-    <select onchange="CQ.preset=this.value;render()">${[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].map(([v,t])=>`<option value="${v}" ${CQ.preset===v?'selected':''}>${t}</option>`).join('')}</select>
+    <select onchange="CQ.preset=this.value;render()">${[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].filter(([v])=>tot||['mes','mesant','pers'].includes(v)).map(([v,t])=>`<option value="${v}" ${CQ.preset===v?'selected':''}>${t}</option>`).join('')}</select>
     ${CQ.preset==='pers'?`<input type="date" value="${de}" onchange="CQ.de=this.value;VIEWS.consultas()"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="CQ.ate=this.value;VIEWS.consultas()">`:''}
     ${sel('tipo', Object.entries(TIPOS_CONS), 'Todos os tipos')}
     ${sel('atend', Object.entries(ATEND), 'Particular e Cartão Serra')}
@@ -126,7 +129,7 @@ VIEWS.consultas = () => {
     <td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}</td><td>${esc(t?.nome||'')}</td><td>${esc(l.forma_pagamento||'')}</td>
     <td class="num">${brl(l.valor)}</td><td>${pillSit(l)} ${pillNf(l)}</td>
     <td class="num no-print">${!l.pago&&(ehDono()||l.data>=hoje())?`<button class="btn sm" onclick="event.stopPropagation();baixar('${l.id}')">Receber</button>`:''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta neste período.</td></tr>'}
-  </tbody>${L.length?`<tfoot><tr><td colspan="6"><b>Total</b></td><td class="num"><b>${brl(sum(L))}</b></td><td colspan="2"></td></tr></tfoot>`:''}</table></div></div>`;
+  </tbody>${L.length&&tot?`<tfoot><tr><td colspan="6"><b>Total</b></td><td class="num"><b>${brl(sum(L))}</b></td><td colspan="2"></td></tr></tfoot>`:''}</table></div></div>`;
   window._consFiltradas = L;
 };
 window.exportarConsultas = () => {
@@ -525,11 +528,11 @@ PAINEL_PADRAO.escritorio = ['cons_mes','fat_mes','ticket','nf_pend','graf_fluxo'
    USUÁRIOS (dentro do Painel, só a titular): secretária com nível menor
    ===================================================================== */
 AREAS_PERM.splice(0, AREAS_PERM.length,
-  ['consultas','Consultas e notas fiscais',[['registrar','Registrar consultas do dia e emitir notas (inclusive de dias anteriores)'],['valor','Alterar o valor fora da tabela de preços (dar desconto)'],['relatorios','Ver painel e relatórios de faturamento'],['exportar','Exportar para Excel']]],
+  ['consultas','Consultas e notas fiscais',[['registrar','Registrar consultas do dia e emitir notas (inclusive de dias anteriores)'],['valor','Alterar o valor fora da tabela de preços (dar desconto)'],['relatorios','Ver painel, relatórios e totais de faturamento (função de gerente)'],['exportar','Exportar para Excel']]],
   ['clientes','Pacientes e responsáveis',[['ver','Ver'],['editar','Cadastrar e editar'],['excluir','Excluir']]]);
 Object.keys(PRESETS).forEach(k=>delete PRESETS[k]);
 Object.assign(PRESETS, {
-  operador:{consultas:{registrar:true,relatorios:true}, clientes:{ver:true,editar:true}},
+  operador:{consultas:{registrar:true}, clientes:{ver:true,editar:true}},
   leitura:{clientes:{ver:true}},
   completo:{consultas:{registrar:true,valor:true,relatorios:true,exportar:true}, clientes:{ver:true,editar:true,excluir:true}} });
 window.carregarAssinaturas = async () => {};
