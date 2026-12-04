@@ -1,0 +1,27 @@
+name: Verificar certificado
+on: workflow_dispatch
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography
+      - name: Abrir o certificado A1
+        env:
+          NFSE_PFX_B64: ${{ secrets.NFSE_PFX_B64 }}
+          NFSE_PFX_SENHA: ${{ secrets.NFSE_PFX_SENHA }}
+        shell: python
+        run: |
+          import os, base64, datetime
+          from cryptography.hazmat.primitives.serialization import pkcs12
+          b = base64.b64decode("".join(os.environ["NFSE_PFX_B64"].split()))
+          chave, cert, extras = pkcs12.load_key_and_certificates(b, os.environ["NFSE_PFX_SENHA"].encode())
+          print("OK: certificado aberto com a senha informada")
+          print("Titular:", cert.subject.rfc4514_string())
+          print("Emissor:", cert.issuer.rfc4514_string())
+          print("Valido de", cert.not_valid_before_utc.date(), "ate", cert.not_valid_after_utc.date())
+          dias = (cert.not_valid_after_utc - datetime.datetime.now(datetime.timezone.utc)).days
+          print("Dias restantes:", dias)
+          if dias < 0: raise SystemExit("Certificado vencido")
