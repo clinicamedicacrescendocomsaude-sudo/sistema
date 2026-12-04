@@ -86,6 +86,9 @@ window.formLanc = (id, pre={}) => { const l = id && byId(S.lanc,id);
    ===================================================================== */
 /* totais e métricas de faturamento: só titular ou quem tiver a permissão de gerente */
 const verTotais = () => ehDono() || pode('consultas','relatorios');
+// autorização temporária da titular para a secretária lançar consultas de dias anteriores
+const retroLib = () => { const t = S.membro?.permissoes?.consultas?.retro_ate; return !ehDono() && !!t && new Date(t) > new Date(); };
+const retroAte = () => new Date(S.membro.permissoes.consultas.retro_ate).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 const CQ = {preset:'mes', de:'', ate:'', tipo:'', atend:'', sit:'', forma:'', nf:'', busca:''};
 const CQ0 = JSON.parse(JSON.stringify(CQ));
 VIEWS.consultas = () => {
@@ -104,7 +107,7 @@ VIEWS.consultas = () => {
   if(!tot){ const bq = b.length>=3;
     L = consultas().filter(l => bq ? buscaOk(nomeCliPuro(l.cliente_id)+' '+(tomadorDe(l)?.nome||'')+' '+(l.nf_numero||''), b) : (l.data===hoje() || nfPendente(l)))
       .sort((a,c) => c.data.localeCompare(a.data)).slice(0, bq ? 20 : 200);
-    avisoSec = bq ? 'Consultas encontradas para a busca (até 20).' : b ? 'Digite pelo menos 3 letras do nome do paciente ou do responsável.' : 'Consultas de hoje e notas pendentes. Para ver as consultas de um paciente, busque pelo nome.'; }
+    avisoSec = (retroLib() ? '<b>Lançamento de dias anteriores autorizado até '+retroAte()+'.</b> ' : '') + (bq ? 'Consultas encontradas para a busca (até 20).' : b ? 'Digite pelo menos 3 letras do nome do paciente ou do responsável.' : 'Consultas de hoje e notas pendentes. Para ver as consultas de um paciente, busque pelo nome.'); }
   const sum = a => a.reduce((s,l)=>s+Number(l.valor),0);
   const porTipo = Object.keys(TIPOS_CONS).map(k => `${TIPOS_CONS[k]}: <b>${L.filter(l=>l.consulta_tipo===k).length}</b>`).join(' · ');
   const nAt = Object.keys(CQ).filter(k => k!=='busca' && k!=='preset' && k!=='de' && k!=='ate' && CQ[k]!==CQ0[k]).length;
@@ -150,7 +153,7 @@ window.formConsulta = (id, pre={}) => {
   if(!pode('consultas','registrar')){ toast('Sem permissão para registrar consultas.'); return; }
   const ed = id ? byId(S.lanc,id) : null;
   // secretária: consulta de dia anterior fica só para consulta e emissão da nota
-  const sec = !ehDono(), travada = sec && !!ed && ed.data < hoje(), podeValor = !sec || pode('consultas','valor');
+  const sec = !ehDono(), travada = sec && !!ed && ed.data < hoje() && !retroLib(), podeValor = !sec || pode('consultas','valor');
   const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:false}, pre);
   const nfSis = ed && ed.nf_emitida && nfEmitidaPeloSistema(ed);
   const optPac = sel => '<option value="">Escolha o paciente</option>' + listaPacientes().filter(p=>p.ativo!==false||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.nascimento?' · '+idadeTxt(p.nascimento):''}</option>`).join('');
@@ -230,7 +233,7 @@ window.formConsulta = (id, pre={}) => {
   $('#cqPacNovo').onclick = () => { const est=lerForm(); formPaciente(null, novo => formConsulta(id, {...est, cliente_id:novo.id, tomador_id:''})); };
   function lerForm(){ return {cliente_id:$('#cqPac').value, data:$('#cqData').value, consulta_tipo:tipo, atendimento:at(), valor:$('#cqValor').value, forma_pagamento:$('#cqForma').value, obs:$('#cqObs').value, declarado:$('#cqDecl').value==='sim', tomador_id:$('#cqTom').value==='__outro'?'':$('#cqTom').value}; }
   pintaPrecos(); pintaTom(); if(ed) ajusta(); else sugerir();
-  if(sec && !ed) $('#cqData').min = hoje();
+  if(sec && !ed && !retroLib()) $('#cqData').min = hoje();
   if(travada){ document.querySelectorAll('#modalBox input, #modalBox select').forEach(x=>x.disabled=true); $('#cqOk').classList.add('hidden'); if($('#cqDel')) $('#cqDel').classList.add('hidden');
     $('#cqAviso').innerHTML = 'Acesso negado: Consulta com data anterior a hoje';
     if(Number(ed.valor)>0 && ed.pago && !ed.nf_emitida){ const b=document.createElement('button'); b.className='btn pri'; b.textContent='Emitir nota fiscal'; b.onclick=()=>{ modalSujo=false; fecharModal(); emitirNfse(ed.id); }; document.querySelector('#modalBox .modal-actions').appendChild(b); }
@@ -242,7 +245,7 @@ window.formConsulta = (id, pre={}) => {
     if(!p){ $('#cqErr').textContent='Escolha o paciente.'; return; }
     if(!tipo){ $('#cqErr').textContent='Escolha o tipo de consulta.'; return; }
     if(!dataValida(data)){ $('#cqErr').textContent='Data inválida.'; return; }
-    if(sec && data < hoje()){ $('#cqErr').textContent='Acesso negado: Consulta com data anterior a hoje'; return; }
+    if(sec && data < hoje() && !retroLib()){ $('#cqErr').textContent='Acesso negado: Consulta com data anterior a hoje'; return; }
     if(!(v>=0) || (s!=='zero' && !(v>0))){ $('#cqErr').textContent='Informe o valor (ou marque "Sem custo").'; return; }
     const decl = v>0 && $('#cqDecl').value==='sim', nf = nfSis ? 'sis' : $('#cqNf').value;
     if(decl && nf==='fora' && !$('#cqNfNum').value.trim()){ $('#cqErr').textContent='Informe o número da nota já emitida.'; $('#cqNfNum').focus(); return; }
@@ -543,11 +546,11 @@ VIEWS.usuarios = () => {
   $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="S.view='painel';render()">‹ Painel</button><span class="grow"></span><button class="btn pri" onclick="formMembro()">+ Usuário</button></div>
   <div class="card" style="margin-bottom:14px"><h3>Como funciona</h3>
     <p style="margin:0 0 6px">Cadastre o nome e o e-mail da pessoa e marque as permissões. Ela recebe um convite por e-mail para criar a senha.</p>
-    <p class="muted" style="margin:0;font-size:13px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, registrar consulta com data passada, cancelar nota fiscal, mudar a tabela de preços, buscar notas do portal e cadastrar usuários.</p></div>
+    <p class="muted" style="margin:0;font-size:13px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, registrar consulta com data passada (salvo autorização temporária, no cadastro da usuária), cancelar nota fiscal, mudar a tabela de preços, buscar notas do portal e cadastrar usuários.</p></div>
   <div class="card" style="padding:0"><table><thead><tr><th>Usuário</th><th>Situação</th><th>Permissões</th><th></th></tr></thead><tbody>
   ${(S.membros||[]).map(m=>`<tr><td><b>${esc(m.nome)}</b><br><span class="muted">${esc(m.email)}</span></td>
     <td>${!m.ativo?'<span class="pill neu">Bloqueado</span>':m.user_id?'<span class="pill ok">Ativo</span>':'<span class="pill wait">Convite enviado</span>'}</td>
-    <td class="muted" style="font-size:12.5px">${esc(resumoPerm(m.permissoes))}</td><td class="num"><button class="btn sm" onclick="formMembro('${m.id}')">Editar</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nenhum usuário além de você.</td></tr>'}
+    <td class="muted" style="font-size:12.5px">${esc(resumoPerm(m.permissoes))}${(()=>{ const t=m.permissoes?.consultas?.retro_ate; return t && new Date(t)>new Date() ? '<br><b style="color:#9a5b00">Dias anteriores liberados até '+new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'</b>' : ''; })()}</td><td class="num"><button class="btn sm" onclick="formMembro('${m.id}')">Editar</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nenhum usuário além de você.</td></tr>'}
   </tbody></table></div>`;
 };
 /* Usuários: link no rodapé do menu, logo acima de Sair (só a titular) */
@@ -561,7 +564,7 @@ render = () => { _renderUsu(); let a=document.getElementById('lnkUsuarios');
 const _cancelarOrig = window.cancelarNfse;
 window.cancelarNfse = id => ehDono() ? _cancelarOrig(id) : toast('Acesso negado: cancelamento de nota fiscal');
 const _baixarOrig = window.baixar;
-window.baixar = id => { const l=byId(S.lanc,id); if(!ehDono() && l && l.data<hoje()){ toast('Acesso negado: Consulta com data anterior a hoje'); return; } return _baixarOrig(id); };
+window.baixar = id => { const l=byId(S.lanc,id); if(!ehDono() && l && l.data<hoje() && !retroLib()){ toast('Acesso negado: Consulta com data anterior a hoje'); return; } return _baixarOrig(id); };
 
 /* =====================================================================
    RELATÓRIOS do consultório: só consultas (receitas), sem despesas
@@ -666,3 +669,7 @@ const telParcial = v => { const d = String(v||'').replace(/\D/g,'').slice(0,11);
   return s + (r.length>4 ? r.slice(0,4)+'-'+r.slice(4) : r); };
 document.addEventListener('input', e => { const t = e.target; if(!(t instanceof HTMLInputElement) || !/^kTel\d*$/.test(t.id)) return;
   if(e.inputType && e.inputType.startsWith('delete')) return; const fim = t.selectionStart===t.value.length; t.value = telParcial(t.value); if(fim) t.setSelectionRange(t.value.length, t.value.length); });
+
+/* secretária: recarrega as permissões a cada minuto (autorização temporária dada pela titular vale sem precisar sair e entrar) */
+setInterval(() => { if(!S.membro || !S.user || ehDono()) return;
+  sb.from('membros').select('permissoes,ativo').eq('user_id', S.user.id).maybeSingle().then(r => { if(r.data){ const antes = retroLib(); S.membro.permissoes = r.data.permissoes; if(antes !== retroLib() && S.view==='consultas') render(); } }); }, 60000);

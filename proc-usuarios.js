@@ -37,7 +37,13 @@ window.formMembro = id => {
   <label class="f"><span>E-mail</span><input id="uEmail" type="email" value="${esc(m.email)}" ${m.user_id?'disabled':''}></label></div>
   <div class="row" style="margin-bottom:10px"><span class="muted">Modelos prontos:</span>${Object.entries({operador:'Secretária (sugerido)',leitura:'Só ver cadastros',completo:'Tudo liberado'}).map(([k,t])=>`<button class="btn sm" type="button" data-preset="${k}">${t}</button>`).join('')}</div>
   <table><tbody>${AREAS_PERM.map(([k,t,acs])=>`<tr><td><b>${t}</b></td><td>${acs.map(([a,r])=>`<label class="chk" style="margin:2px 0"><input type="checkbox" data-k="${k}" data-a="${a}" ${m.permissoes?.[k]?.[a]?'checked':''}> ${r}</label>`).join('')}</td></tr>`).join('')}</tbody></table>
-  <p class="muted" style="font-size:12.5px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, cancelar nota fiscal, tabela de preços e usuários.</p>
+  ${(()=>{ const ate=m.permissoes?.consultas?.retro_ate, ativo=!!ate && new Date(ate)>new Date();
+    return `<div class="card" style="margin:10px 0;padding:10px 14px;background:#f6f8ff"><div class="row" style="gap:8px;flex-wrap:wrap">
+      <label class="chk" style="margin:0"><input type="checkbox" id="uRetro" ${ativo?'checked':''}> Autorizar lançar consultas de dias anteriores por</label>
+      <input id="uRetroN" type="number" min="1" step="1" value="3" style="width:70px;padding:4px 8px">
+      <select id="uRetroU" style="padding:4px 8px"><option value="60">minutos</option><option value="3600" selected>horas</option></select></div>
+      <div class="muted" style="font-size:12.5px;margin-top:6px" id="uRetroSt">${ativo?'Autorização em vigor até <b>'+new Date(ate).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})+'</b>. Marcada, ao salvar ela é renovada pelo prazo escolhido; desmarcada, é encerrada na hora.':'Passado o prazo, ela volta a só lançar consultas do dia.'}</div></div>`; })()}
+  <p class="muted" style="font-size:12.5px">Sempre só da titular: alterar ou excluir consultas de dias anteriores (fora da autorização acima), cancelar nota fiscal, tabela de preços e usuários.</p>
   <label class="chk"><input type="checkbox" id="uAtivo" ${m.ativo?'checked':''}> Acesso liberado</label>
   ${id?`<div class="card" style="margin:12px 0 0;padding:12px 14px"><b>Senha</b>
     <p class="muted" style="font-size:12.5px;margin:4px 0 8px">${m.user_id?'Envie um link para a pessoa criar a nova senha, ou defina uma senha provisória e passe a ela.':'Esta pessoa ainda não tem acesso. Envie o convite: ela recebe um e-mail para criar a própria senha.'}</p>
@@ -53,6 +59,9 @@ window.formMembro = id => {
     if(!i.checked && i.dataset.a==='ver') document.querySelectorAll(`input[data-k="${k}"]`).forEach(x=>x.checked=false); });
   $('#uOk').onclick = async () => {
     const perm={}; document.querySelectorAll('input[data-k]').forEach(i=>{ if(i.checked){ (perm[i.dataset.k]=perm[i.dataset.k]||{})[i.dataset.a]=true; } });
+    if($('#uRetro')?.checked){ const n=Math.floor(Number($('#uRetroN').value)), seg=Number($('#uRetroU').value);
+      if(!(n>0)){ $('#uErr').textContent='Informe por quanto tempo vale a autorização.'; return; }
+      (perm.consultas=perm.consultas||{}).retro_ate=new Date(Date.now()+n*seg*1e3).toISOString(); }
     const row={nome:$('#uNome').value.trim(), ativo:$('#uAtivo').checked, permissoes:perm};
     if(!m.user_id) row.email=$('#uEmail').value.trim().toLowerCase();
     if(!row.nome || (!m.user_id && !/^\S+@\S+\.\S+$/.test(row.email))){ $('#uErr').textContent='Informe nome e e-mail válidos.'; return; }
