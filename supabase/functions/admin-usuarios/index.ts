@@ -1,4 +1,4 @@
-// Barbosa e Biondi Advogados · administração de senhas dos usuários (só o dono)
+// Consultório Dra. Dalila Soares · administração de senhas dos usuários (só o dono)
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
@@ -45,14 +45,25 @@ Deno.serve(async (req) => {
         if (!data?.users?.length || data.users.length < 200) break;
       }
     }
-    if (!uid) return json({ erro: "Esta pessoa ainda não criou a conta de acesso." }, 400);
-
+    // senha provisória: cria a conta se ainda não existir; no primeiro acesso a pessoa é obrigada a trocar
     if (acao === "definir_senha") {
       if (typeof senha !== "string" || senha.length < 8) return json({ erro: "A senha precisa ter ao menos 8 caracteres." }, 400);
-      const { error } = await admin.auth.admin.updateUserById(uid, { password: senha });
+      if (!uid) {
+        const { data: novo, error } = await admin.auth.admin.createUser({
+          email: String(m.email).toLowerCase(), password: senha, email_confirm: true, user_metadata: { trocar_senha: true },
+        });
+        if (error) return json({ erro: error.message }, 400);
+        uid = novo.user!.id;
+        await admin.from("membros").update({ user_id: uid }).eq("id", m.id);
+        return json({ ok: true, criada: true });
+      }
+      // confirma o e-mail (conta criada por convite que não foi aceito) e vincula o cadastro
+      const { error } = await admin.auth.admin.updateUserById(uid, { password: senha, email_confirm: true, user_metadata: { trocar_senha: true } });
       if (error) return json({ erro: error.message }, 400);
-      return json({ ok: true });
+      if (!m.user_id) await admin.from("membros").update({ user_id: uid }).eq("id", m.id);
+      return json({ ok: true, criada: !m.user_id });
     }
+    if (!uid) return json({ erro: "Esta pessoa ainda não criou a conta de acesso." }, 400);
     return json({ erro: "Ação inválida." }, 400);
   } catch (e) {
     return json({ erro: String((e as Error).message || e) }, 500);
