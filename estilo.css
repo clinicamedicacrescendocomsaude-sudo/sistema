@@ -162,3 +162,11 @@ main{padding:26px 30px 70px;min-width:0}
 .seg button.on[data-t="entrada"]{background:var(--ok-soft);color:var(--ok);font-weight:550}
 .seg button.on[data-t="saida"]{background:var(--bad-soft);color:var(--bad);font-weight:550}
 .fgrid .s4{grid-column:1/-1}
+/* ficha do cliente */
+.fgrid .s3{grid-column:span 3}
+@media (max-width:700px){ .fgrid .s3{grid-column:1/-1} }
+.campo{display:flex;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.campo:last-child{border-bottom:0}
+.campo>span{width:140px;flex:none;color:var(--ink2)}
+.item-lista{display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.item-lista:last-child{border-bottom:0}
