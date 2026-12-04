@@ -436,7 +436,7 @@ window.emitirNfse = id => {
   // paciente menor: a nota sai em nome do responsável, com o nome do paciente na descrição
   // quem recebe a nota: o escolhido na consulta; se não houver, o responsável principal do paciente
   const c=byId(S.clientes,l.tomador_id)||(cv&&cv.representante_id?(byId(S.clientes,cv.representante_id)||cv):cv), pac=c!==cv?cv:null;
-  if(!ehDono()){ toast('Só o titular do consultório emite nota fiscal.'); return; }
+  if(!pode('consultas','registrar')){ toast('Sem permissão para emitir nota fiscal.'); return; }
   if(l.nf_emitida){ toast('Este lançamento já tem nota fiscal'+(l.nf_numero?' (nº '+l.nf_numero+')':'')+'.'); return; }
   const doc=String(c?.documento||'').replace(/\D/g,'');
   // a nota fica presa à consulta: competência = data da consulta, e a data vai na descrição (uma nota por consulta)

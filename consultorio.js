@@ -22,9 +22,22 @@ NAV.splice(0, NAV.length,
   {id:'config', t:'Tabela de preços'});
 // uma área só: sem a divisão Financeiro / Clientes
 window.abrirCliente = id => { S.cliAtual=id; S.view='paciente'; render(); window.scrollTo(0,0); };
+const montarMenu = () => { const ver = ehDono() || pode('consultas','relatorios');
+  NAV.splice(0, NAV.length, ...[
+    ver && {id:'painel', t:'Painel'},
+    {id:'consultas', t:'Consultas'},
+    {id:'pacientes', t:'Pacientes e responsáveis'},
+    {id:'notas', t:'Notas fiscais'},
+    ver && {id:'relatorios', t:'Relatórios'},
+    {sep:'Gestão'},
+    {id:'config', t:'Tabela de preços'}].filter(Boolean));
+  if(!ver && ['painel','relatorios'].includes(S.view)) S.view='consultas'; };
 const _renderOrig = render;
-render = () => { S.area='fin'; if(S.view && S.view.startsWith('p_')) S.view = S.view==='p_cliente' ? 'paciente' : 'pacientes';
+render = () => { S.area='fin'; montarMenu(); if(S.view==='usuarios' && !ehDono()) S.view='consultas'; if(S.view && S.view.startsWith('p_')) S.view = S.view==='p_cliente' ? 'paciente' : 'pacientes';
   _renderOrig();
+  if(S.view==='usuarios'){ $('#periodoBox').classList.add('hidden'); $('#title').textContent='Usuários';
+    document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on', a.dataset.v==='painel'));
+    const b=$('#btnNovo'); b.textContent='+ Usuário'; b.onclick=()=>formMembro(); }
   if(['pacientes','paciente'].includes(S.view)){ $('#periodoBox').classList.add('hidden');
     if(S.view==='paciente') $('#title').textContent = byId(S.clientes,S.cliAtual)?.nome || 'Cadastro';
     document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on', a.dataset.v==='pacientes'));
@@ -92,17 +105,17 @@ VIEWS.consultas = () => {
   <div class="grid g4" style="margin-bottom:14px">
     <div class="card kpi">${kpiHtml('Consultas', L.length, porTipo)}</div>
     <div class="card kpi">${kpiHtml('Faturado', brl(sum(L)), L.filter(l=>Number(l.valor)>0).length+' consulta(s) cobrada(s)')}</div>
-    <div class="card kpi">${kpiHtml('A receber', brl(sum(L.filter(l=>!l.pago))), L.filter(l=>!l.pago).length+' consulta(s)', L.some(l=>!l.pago&&l.data<hoje())?'neg':'')}</div>
+    <div class="card kpi">${kpiHtml('Valor médio', brl(L.filter(l=>Number(l.valor)>0).length?sum(L)/L.filter(l=>Number(l.valor)>0).length:0), 'por consulta cobrada')}</div>
     <div class="card kpi">${kpiHtml('Notas pendentes', L.filter(nfPendente).length, 'pagas e sem nota')}</div>
   </div>
   <div class="filters"><input placeholder="Buscar paciente, responsável, nº da nota..." value="${esc(CQ.busca)}" data-fid="cqB" oninput="CQ.busca=this.value;clearTimeout(window._cqT);window._cqT=setTimeout(()=>{VIEWS.consultas();const i=document.querySelector('[data-fid=cqB]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)" style="min-width:280px">
-    <span class="grow"></span><button class="btn" onclick="exportarConsultas()">Exportar Excel</button><button class="btn pri" onclick="formConsulta()">+ Consulta</button></div>
+    <span class="grow"></span>${ehDono()||pode('consultas','exportar')?'<button class="btn" onclick="exportarConsultas()">Exportar Excel</button>':''}<button class="btn pri" onclick="formConsulta()">+ Consulta</button></div>
   ${caixaFiltros('cons', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
     <select onchange="CQ.preset=this.value;render()">${[['mes','Mês selecionado'],['mesant','Mês anterior'],['tri','Trimestre'],['sem','Semestre'],['ano','Ano'],['12m','Últimos 12 meses'],['tudo','Todo o período'],['pers','Personalizado']].map(([v,t])=>`<option value="${v}" ${CQ.preset===v?'selected':''}>${t}</option>`).join('')}</select>
     ${CQ.preset==='pers'?`<input type="date" value="${de}" onchange="CQ.de=this.value;VIEWS.consultas()"> <span class="muted">a</span> <input type="date" value="${ate}" onchange="CQ.ate=this.value;VIEWS.consultas()">`:''}
     ${sel('tipo', Object.entries(TIPOS_CONS), 'Todos os tipos')}
     ${sel('atend', Object.entries(ATEND), 'Particular e Cartão Serra')}
-    ${sel('sit', [['pago','Pagas'],['aberto','A receber'],['zero','Sem custo (retorno ou cortesia)']], 'Qualquer situação')}
+    ${sel('sit', [['pago','Pagas'],['zero','Sem custo (retorno ou cortesia)']], 'Qualquer situação')}
     ${sel('forma', FORMAS_CONS.map(f=>[f,f]), 'Qualquer forma de pagamento')}
     ${sel('nf', [['pend','Nota pendente'],['emitida','Com nota']], 'Com e sem nota')}
     <button class="btn" onclick="Object.assign(CQ,JSON.parse(JSON.stringify(CQ0)),{busca:CQ.busca});render()">Limpar filtros</button></div></div>`, nAt)}
@@ -112,7 +125,7 @@ VIEWS.consultas = () => {
     <td><b>${esc(p?.nome||'(paciente excluído)')}</b>${p?.nascimento?'<br><span class="muted" style="font-size:12px">'+idadeTxt(p.nascimento)+'</span>':''}</td>
     <td>${TIPOS_CONS[l.consulta_tipo]}</td><td>${ATEND[l.atendimento||'particular']}</td><td>${esc(t?.nome||'')}</td><td>${esc(l.forma_pagamento||'')}</td>
     <td class="num">${brl(l.valor)}</td><td>${pillSit(l)} ${pillNf(l)}</td>
-    <td class="num no-print">${!l.pago?`<button class="btn sm" onclick="event.stopPropagation();baixar('${l.id}')">Receber</button>`:''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta neste período.</td></tr>'}
+    <td class="num no-print">${!l.pago&&(ehDono()||l.data>=hoje())?`<button class="btn sm" onclick="event.stopPropagation();baixar('${l.id}')">Receber</button>`:''}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Nenhuma consulta neste período.</td></tr>'}
   </tbody>${L.length?`<tfoot><tr><td colspan="6"><b>Total</b></td><td class="num"><b>${brl(sum(L))}</b></td><td colspan="2"></td></tr></tfoot>`:''}</table></div></div>`;
   window._consFiltradas = L;
 };
@@ -126,8 +139,10 @@ window.exportarConsultas = () => {
 
 /* ---------- formulário da consulta ---------- */
 window.formConsulta = (id, pre={}) => {
-  if(!ehDono()){ toast('Só a titular registra consultas.'); return; }
+  if(!pode('consultas','registrar')){ toast('Sem permissão para registrar consultas.'); return; }
   const ed = id ? byId(S.lanc,id) : null;
+  // secretária: consulta de dia anterior fica só para consulta e emissão da nota
+  const sec = !ehDono(), travada = sec && !!ed && ed.data < hoje(), podeValor = !sec || pode('consultas','valor');
   const l = ed || Object.assign({data:hoje(), consulta_tipo:'', atendimento:'', valor:'', pago:true, forma_pagamento:'Pix', obs:'', cliente_id:'', tomador_id:'', declarado:true}, pre);
   const nfSis = ed && ed.nf_emitida && nfEmitidaPeloSistema(ed);
   const optPac = sel => '<option value="">Escolha o paciente</option>' + listaPacientes().filter(p=>p.ativo!==false||p.id===sel).map(p=>`<option value="${p.id}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.nascimento?' · '+idadeTxt(p.nascimento):''}</option>`).join('');
@@ -140,7 +155,7 @@ window.formConsulta = (id, pre={}) => {
     <div class="f s4"><span>Tipo de consulta</span><div class="cq-tipos" id="cqTipo">${Object.entries(TIPOS_CONS).map(([k,t])=>`<button type="button" class="cq-tipo${l.consulta_tipo===k?' on':''}" data-t="${k}"><b>${t}</b><small data-p="${k}"></small></button>`).join('')}</div></div>
     <label class="f"><span>Atendimento</span><select id="cqAt">${Object.entries(ATEND).map(([k,t])=>`<option value="${k}">${t}</option>`).join('')}</select></label>
     <label class="f"><span>Valor (R$)</span><input id="cqValor" type="number" step="0.01" min="0" value="${l.valor}"></label>
-    <label class="f"><span>Situação</span><select id="cqSit"><option value="pago">Pago</option><option value="aberto">A receber</option><option value="zero">Sem custo</option></select></label>
+    <label class="f"><span>Situação</span><select id="cqSit"><option value="pago">Paga</option><option value="zero">Sem custo</option>${ed&&!ed.pago?'<option value="aberto">A receber</option>':''}</select></label>
     <label class="f" id="cqFormaW"><span>Forma de pagamento</span><select id="cqForma">${FORMAS_CONS.concat(l.forma_pagamento&&!FORMAS_CONS.includes(l.forma_pagamento)?[l.forma_pagamento]:[]).map(f=>`<option ${l.forma_pagamento===f?'selected':''}>${f}</option>`).join('')}</select></label>
     <div class="s4 cq-aviso" id="cqAviso"></div>
     <div class="s4 cq-sec" id="cqFiscal">Nota fiscal</div>
@@ -179,18 +194,19 @@ window.formConsulta = (id, pre={}) => {
     ajusta(); };
   const ajusta = () => { const cort = tipo==='cortesia', trava = !!nfSis;
     if(cort){ $('#cqValor').value='0.00'; $('#cqSit').value='zero'; }
-    $('#cqValor').disabled = cort || trava; $('#cqSit').disabled = cort;
+    $('#cqValor').disabled = cort || trava || (!podeValor && tipo && precoTabela(tipo, at())!=null && tipo!=='retorno');
+    if(!podeValor) [...$('#cqSit').options].forEach(o=>{ if(o.value==='zero') o.disabled = !['retorno','cortesia'].includes(tipo); });
+    $('#cqSit').disabled = cort;
     const s=$('#cqSit').value, v=Number($('#cqValor').value)||0, temValor = s!=='zero' && v>0;
     $('#cqFormaW').classList.toggle('hidden', s!=='pago');
     $('#cqFiscal').classList.toggle('hidden', !temValor); $('#cqDeclW').classList.toggle('hidden', !temValor);
     const decl = $('#cqDecl').value==='sim';
     $('#cqNfW').classList.toggle('hidden', !temValor || !decl);
-    if(!nfSis && s==='aberto' && $('#cqNf').value==='agora') $('#cqNf').value='nao';
     if(!nfSis) [...$('#cqNf').options].forEach(o=>{ if(o.value==='agora') o.disabled = s!=='pago'; });
     const nf = nfSis ? 'sis' : $('#cqNf').value;
     $('#cqNfNumW').classList.toggle('hidden', !temValor || !decl || nf!=='fora');
     $('#cqTomW').classList.toggle('hidden', !temValor || !decl || !['agora','sis'].includes(nf)); };
-  $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b || nfSis) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
+  $('#cqTipo').onclick = e => { const b=e.target.closest('button'); if(!b || nfSis || travada) return; tipo=b.dataset.t; document.querySelectorAll('#cqTipo button').forEach(x=>x.classList.toggle('on',x===b)); valorManual=false; sugerir(); };
   $('#cqAt').onchange = () => { pintaPrecos(); valorManual=false; sugerir(); };
   $('#cqPac').onchange = () => { const p=pac(); if(p?.atendimento) $('#cqAt').value=p.atendimento; pintaPrecos(); $('#cqTom').value=''; l.tomador_id=''; pintaTom(); valorManual=false; sugerir(); };
   $('#cqData').onchange = sugerir;
@@ -204,6 +220,11 @@ window.formConsulta = (id, pre={}) => {
   $('#cqPacNovo').onclick = () => { const est=lerForm(); formPaciente(null, novo => formConsulta(id, {...est, cliente_id:novo.id, tomador_id:''})); };
   function lerForm(){ return {cliente_id:$('#cqPac').value, data:$('#cqData').value, consulta_tipo:tipo, atendimento:at(), valor:$('#cqValor').value, forma_pagamento:$('#cqForma').value, obs:$('#cqObs').value, declarado:$('#cqDecl').value==='sim', tomador_id:$('#cqTom').value==='__outro'?'':$('#cqTom').value}; }
   pintaPrecos(); pintaTom(); if(ed) ajusta(); else sugerir();
+  if(sec && !ed) $('#cqData').min = hoje();
+  if(travada){ document.querySelectorAll('#modalBox input, #modalBox select').forEach(x=>x.disabled=true); $('#cqOk').classList.add('hidden'); if($('#cqDel')) $('#cqDel').classList.add('hidden');
+    $('#cqAviso').innerHTML = 'Consulta de dia anterior: só a titular altera. ' + (!ed.pago ? 'Para registrar o recebimento, peça à titular.' : '');
+    if(Number(ed.valor)>0 && ed.pago && !ed.nf_emitida){ const b=document.createElement('button'); b.className='btn pri'; b.textContent='Emitir nota fiscal'; b.onclick=()=>{ modalSujo=false; fecharModal(); emitirNfse(ed.id); }; document.querySelector('#modalBox .modal-actions').appendChild(b); }
+    return; }
   if(nfSis){ ['cqPac','cqTom','cqValor','cqDecl'].forEach(i=>$('#'+i).disabled=true); $('#cqAviso').innerHTML='Nota já emitida: paciente, tipo, valor e tomador não mudam. Para corrigir, cancele a nota e emita de novo.'; }
 
   $('#cqOk').onclick = async () => {
@@ -211,6 +232,7 @@ window.formConsulta = (id, pre={}) => {
     if(!p){ $('#cqErr').textContent='Escolha o paciente.'; return; }
     if(!tipo){ $('#cqErr').textContent='Escolha o tipo de consulta.'; return; }
     if(!dataValida(data)){ $('#cqErr').textContent='Data inválida.'; return; }
+    if(sec && data < hoje()){ $('#cqErr').textContent='Consulta com data anterior a hoje: só a titular registra.'; return; }
     if(!(v>=0) || (s!=='zero' && !(v>0))){ $('#cqErr').textContent='Informe o valor (ou marque "Sem custo").'; return; }
     const decl = v>0 && $('#cqDecl').value==='sim', nf = nfSis ? 'sis' : $('#cqNf').value;
     if(decl && nf==='fora' && !$('#cqNfNum').value.trim()){ $('#cqErr').textContent='Informe o número da nota já emitida.'; $('#cqNfNum').focus(); return; }
@@ -497,4 +519,40 @@ WIDGETS.fin.aniv = {t:'Lista: aniversariantes da semana', tam:'card', f:()=>{ co
   return `<h3>Aniversariantes da semana</h3>${A.map(p=>`<div class="list-item" style="cursor:pointer" onclick="abrirCliente('${p.id}')"><span class="grow"><b>${esc(p.nome)}</b> <span class="muted">· ${fdata(p.nascimento).slice(0,5)}</span></span><span class="muted">faz ${(idadeDe(p.nascimento)||0)+(p.nascimento.slice(5)===hoje().slice(5)?0:1)} ano(s)</span></div>`).join('')||'<div class="empty">Ninguém faz aniversário nos próximos 7 dias.</div>'}`; }};
 WIDGETS.fin.prox_rec = {t:'Lista: a receber', tam:'card', f:()=>{ const L=consultas().filter(l=>!l.pago).sort((a,b)=>a.data.localeCompare(b.data));
   return `<h3>Consultas a receber</h3>${L.slice(0,10).map(l=>`<div class="list-item"><span class="grow">${esc(nomeCliPuro(l.cliente_id))} <span class="muted">· ${fdata(l.data)} · ${TIPOS_CONS[l.consulta_tipo]}</span></span><b>${brl(l.valor)}</b><button class="btn sm" onclick="baixar('${l.id}')">Receber</button></div>`).join('')||'<div class="empty">Nada a receber.</div>'}`; }};
-PAINEL_PADRAO.escritorio = ['cons_mes','fat_mes','ticket','nf_pend','graf_fluxo','cons_atend','cons_pag','aniv','prox_rec'].map(id=>({id}));
+PAINEL_PADRAO.escritorio = ['cons_mes','fat_mes','ticket','nf_pend','graf_fluxo','cons_atend','cons_pag','aniv'].map(id=>({id}));
+
+/* =====================================================================
+   USUÁRIOS (dentro do Painel, só a titular): secretária com nível menor
+   ===================================================================== */
+AREAS_PERM.splice(0, AREAS_PERM.length,
+  ['consultas','Consultas e notas fiscais',[['registrar','Registrar consultas do dia e emitir notas (inclusive de dias anteriores)'],['valor','Alterar o valor fora da tabela de preços (dar desconto)'],['relatorios','Ver painel e relatórios de faturamento'],['exportar','Exportar para Excel']]],
+  ['clientes','Pacientes e responsáveis',[['ver','Ver'],['editar','Cadastrar e editar'],['excluir','Excluir']]]);
+Object.keys(PRESETS).forEach(k=>delete PRESETS[k]);
+Object.assign(PRESETS, {
+  operador:{consultas:{registrar:true,relatorios:true}, clientes:{ver:true,editar:true}},
+  leitura:{clientes:{ver:true}},
+  completo:{consultas:{registrar:true,valor:true,relatorios:true,exportar:true}, clientes:{ver:true,editar:true,excluir:true}} });
+window.carregarAssinaturas = async () => {};
+VIEWS.usuarios = () => {
+  if(!ehDono()){ S.view='consultas'; return render(); }
+  $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="S.view='painel';render()">‹ Painel</button><span class="grow"></span><button class="btn pri" onclick="formMembro()">+ Usuário</button></div>
+  <div class="card" style="margin-bottom:14px"><h3>Como funciona</h3>
+    <p style="margin:0 0 6px">Cadastre o nome e o e-mail da pessoa e marque as permissões. Ela recebe um convite por e-mail para criar a senha.</p>
+    <p class="muted" style="margin:0;font-size:13px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, registrar consulta com data passada, cancelar nota fiscal, mudar a tabela de preços, buscar notas do portal e cadastrar usuários.</p></div>
+  <div class="card" style="padding:0"><table><thead><tr><th>Usuário</th><th>Situação</th><th>Permissões</th><th></th></tr></thead><tbody>
+  ${(S.membros||[]).map(m=>`<tr><td><b>${esc(m.nome)}</b><br><span class="muted">${esc(m.email)}</span></td>
+    <td>${!m.ativo?'<span class="pill neu">Bloqueado</span>':m.user_id?'<span class="pill ok">Ativo</span>':'<span class="pill wait">Convite enviado</span>'}</td>
+    <td class="muted" style="font-size:12.5px">${esc(resumoPerm(m.permissoes))}</td><td class="num"><button class="btn sm" onclick="formMembro('${m.id}')">Editar</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nenhum usuário além de você.</td></tr>'}
+  </tbody></table></div>`;
+};
+const _painelOrig = VIEWS.painel;
+VIEWS.painel = (...a) => { const r = _painelOrig(...a);
+  if(ehDono()){ const alvo = [...document.querySelectorAll('#view button')].find(b=>/Personalizar painel/.test(b.textContent));
+    const b = document.createElement('button'); b.className='btn'+(alvo?' sm':''); b.textContent='👤 Usuários'; b.style.marginRight='8px'; b.onclick=()=>{ S.view='usuarios'; render(); };
+    if(alvo) alvo.parentNode.insertBefore(b, alvo); else $('#view').prepend(b); }
+  return r; };
+// cancelar nota e receber consulta de dia anterior: só a titular
+const _cancelarOrig = window.cancelarNfse;
+window.cancelarNfse = id => ehDono() ? _cancelarOrig(id) : toast('Só a titular cancela nota fiscal.');
+const _baixarOrig = window.baixar;
+window.baixar = id => { const l=byId(S.lanc,id); if(!ehDono() && l && l.data<hoje()){ toast('Consulta de dia anterior: o recebimento é registrado pela titular.'); return; } return _baixarOrig(id); };

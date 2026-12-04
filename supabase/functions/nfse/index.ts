@@ -24,8 +24,19 @@ async function donoDaSessao(req: Request) {
   const uid = u?.user?.id; if (!uid) throw new Error("Sessão inválida. Entre de novo no sistema.");
   const { data: esc } = await admin.from("escritorio").select("dono_id").limit(1).maybeSingle();
   const dono = esc?.dono_id || uid;
-  if (uid !== dono) throw new Error("Só a titular do consultório pode emitir nota fiscal.");
+  if (uid !== dono) throw new Error("Só a titular do consultório pode fazer isso.");
   return dono;
+}
+
+// emissão: a titular ou a secretária (permissão consultas.registrar), inclusive de consultas anteriores
+async function quemEmite(req: Request) {
+  const { data: u } = await admin.auth.getUser(req.headers.get("x-user-token") || "");
+  const uid = u?.user?.id; if (!uid) throw new Error("Sessão inválida. Entre de novo no sistema.");
+  const { data: esc } = await admin.from("escritorio").select("dono_id").limit(1).maybeSingle();
+  if (esc?.dono_id === uid) return uid;
+  const { data: m } = await admin.from("membros").select("ativo,permissoes").eq("user_id", uid).maybeSingle();
+  if (!m?.ativo || !m?.permissoes?.consultas?.registrar) throw new Error("Sem permissão para emitir nota fiscal.");
+  return esc!.dono_id as string;
 }
 
 // busca do nome pelo CPF: titular ou usuário ativo com permissão de cadastrar clientes
@@ -317,7 +328,7 @@ async function resultado(body: any) {
   const ok = !!body.ok && !!body.numero;
   await admin.from("nfse_emissoes").update({ status: ok ? "emitida" : "erro", numero: body.numero || null, chave: body.chave || null,
     erro: ok ? null : String(body.erro || "Erro sem descrição").slice(0, 2000), nfse_xml: body.nfse_xml || null, updated_at: new Date().toISOString() }).eq("id", e.id);
-  if (ok && e.lancamento_id) await admin.from("lancamentos").update({ nf_emitida: true, nf_numero: String(body.numero) }).eq("id", e.lancamento_id);
+  if (ok && e.lancamento_id) await admin.from("lancamentos").update({ nf_emitida: true, nf_numero: String(body.numero), declarado: true }).eq("id", e.lancamento_id);
   return { ok: true };
 }
 
@@ -325,7 +336,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     const body = await req.json().catch(() => ({}));
-    if (body.acao === "emitir") return json(await emitir(await donoDaSessao(req), body));
+    if (body.acao === "emitir") return json(await emitir(await quemEmite(req), body));
     if (body.acao === "cancelar") return json(await pedirCancelamento(await donoDaSessao(req), body));
     if (body.acao === "importar") return json(await pedirImportacao(await donoDaSessao(req)));
     if (body.acao === "consultar_cpf") { await podeCadastrar(req); return json(await consultarCpf(body)); }

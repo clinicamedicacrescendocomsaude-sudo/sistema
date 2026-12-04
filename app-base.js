@@ -174,7 +174,8 @@ async function iniciar(){
     $('#view').innerHTML='<div class="card"><h3>Seu acesso ainda não foi liberado</h3><p>Peça ao administrador do consultório para cadastrar o seu e-mail ('+esc(S.user.email)+') em Usuários. Depois, saia e entre de novo.</p></div>';
     return;
   }
-  if(S.papel==='membro'){
+  // secretária (consultas.registrar) carrega como a titular; o banco limita o que ela vê e altera
+  if(S.papel==='membro' && !S.membro.permissoes?.consultas?.registrar){
     S.area='proc';
     const pf=S.membro.permissoes||{};
     const [cl,pr,la]=await Promise.all([pf.clientes?.ver?q(sb.from('clientes').select('*').order('nome')):[], pf.processos?.ver?q(sb.from('processos').select('*').order('numero')):[], pf.financeiro?.ver?q(sb.from('lancamentos').select('*').eq('escopo','escritorio')):[]]);
@@ -366,7 +367,7 @@ const porNome=(a,b)=>(a.nome||'').localeCompare(b.nome||'','pt-BR',{sensitivity:
 function render(){
   // contas e categorias sempre em ordem alfabética
   S.contas.sort(porNome); S.categorias.sort(porNome);
-  if(S.papel==='membro') S.area='proc';
+  if(S.papel==='membro' && !pode('consultas','registrar')) S.area='proc';
   const proc = S.area==='proc' && window.NAV_PROC;
   document.querySelector('.area-switch').classList.toggle('hidden', S.papel==='membro');
   { const keep=['menu-on','side-off'].filter(c=>document.body.classList.contains(c)); document.body.className = 'esc-'+S.escopo + (proc?' area-proc':'') + (keep.length?' '+keep.join(' '):''); }

@@ -35,9 +35,9 @@ window.formMembro = id => {
   abrirModal(`<h3>${id?'Editar':'Novo'} usuário</h3>
   <div class="fgrid"><label class="f"><span>Nome</span><input id="uNome" value="${esc(m.nome)}"></label>
   <label class="f"><span>E-mail</span><input id="uEmail" type="email" value="${esc(m.email)}" ${m.user_id?'disabled':''}></label></div>
-  <div class="row" style="margin-bottom:10px"><span class="muted">Modelos prontos:</span>${Object.entries({leitura:'Só consulta',operador:'Operador',completo:'Completo'}).map(([k,t])=>`<button class="btn sm" type="button" data-preset="${k}">${t}</button>`).join('')}</div>
+  <div class="row" style="margin-bottom:10px"><span class="muted">Modelos prontos:</span>${Object.entries({operador:'Secretária (sugerido)',leitura:'Só ver cadastros',completo:'Tudo liberado'}).map(([k,t])=>`<button class="btn sm" type="button" data-preset="${k}">${t}</button>`).join('')}</div>
   <table><tbody>${AREAS_PERM.map(([k,t,acs])=>`<tr><td><b>${t}</b></td><td>${acs.map(([a,r])=>`<label class="chk" style="margin:2px 0"><input type="checkbox" data-k="${k}" data-a="${a}" ${m.permissoes?.[k]?.[a]?'checked':''}> ${r}</label>`).join('')}</td></tr>`).join('')}</tbody></table>
-  <p class="muted" style="font-size:12.5px">Para editar ou excluir, a pessoa também precisa poder ver. O Financeiro fica sempre fora do alcance dos usuários; com a permissão acima, eles veem só os valores de cada cliente.</p>
+  <p class="muted" style="font-size:12.5px">Sempre só da titular: alterar ou excluir consultas de dias anteriores, cancelar nota fiscal, tabela de preços e usuários.</p>
   <label class="chk"><input type="checkbox" id="uAtivo" ${m.ativo?'checked':''}> Acesso liberado</label>
   ${id?`<div class="card" style="margin:12px 0 0;padding:12px 14px"><b>Senha</b>
     <p class="muted" style="font-size:12.5px;margin:4px 0 8px">${m.user_id?'Envie um link para a pessoa criar a nova senha, ou defina uma senha provisória e passe a ela.':'Esta pessoa ainda não tem acesso. Envie o convite: ela recebe um e-mail para criar a própria senha.'}</p>
