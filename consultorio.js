@@ -79,7 +79,7 @@ const consDoPac = id => consultas().filter(l => l.cliente_id===id).sort((a,b)=>(
 const tomadorDe = l => byId(S.clientes, l.tomador_id) || repDeCli(byId(S.clientes,l.cliente_id)) || byId(S.clientes,l.cliente_id);
 const hhmm = t => t ? String(t).slice(0,5) : '';
 const pillSit = l => l.pago ? (Number(l.valor)>0 ? '<span class="pill ok">Pago</span>' : `<span class="pill neu">${l.consulta_tipo==='cortesia'?'Cortesia':'Sem custo'}</span>`) : (l.data<hoje() ? '<span class="pill late">A receber</span>' : '<span class="pill wait">A receber</span>');
-const pillNf = l => l.nf_emitida ? `<a class="pill ok" style="cursor:pointer;text-decoration:none" title="Baixar a nota" onclick="event.stopPropagation();baixarDanfse('${l.id}')">NF ${esc(l.nf_numero||'')}</a>`
+const pillNf = l => l.nf_emitida ? `<a class="pill ok" style="cursor:pointer;text-decoration:none" title="Baixar a nota${l.nf_emitida_em?' · emitida em '+fdh(l.nf_emitida_em):''}" onclick="event.stopPropagation();baixarDanfse('${l.id}')">NF ${esc(l.nf_numero||'')}</a>`
   : nfPendente(l) ? `<a class="pill" style="cursor:pointer;text-decoration:none;background:#fff4e0;color:#9a5b00;font-weight:700" onclick="event.stopPropagation();emitirNfse('${l.id}')">emitir NF</a>` : '';
 // último atendimento cobrado (primeira consulta ou puericultura) antes desta data
 const ultimaCobrada = (pacId, data, ignorar) => consultas().filter(l => l.cliente_id===pacId && l.id!==ignorar && !['retorno','cortesia'].includes(l.consulta_tipo) && Number(l.valor)>0 && l.data<=data).sort((a,b)=>b.data.localeCompare(a.data))[0];
@@ -154,7 +154,7 @@ VIEWS.consultas = () => {
 window.exportarConsultas = () => {
   const rows = (window._consFiltradas||[]).map(l => { const p=byId(S.clientes,l.cliente_id), t=tomadorDe(l);
     return {Data:fdata(l.data), Paciente:p?.nome||'', Nascimento:fdata(p?.nascimento||''), Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'],
-      'Nota em nome de':t?.nome||'', 'CPF do tomador':t?.documento||'', 'Forma de pagamento':l.forma_pagamento||'', Convênio:l.convenio||'', Carteirinha:l.convenio_carteirinha||'', Desconto:Number(l.desconto)||0, Valor:Number(l.valor), Situação:l.pago?(Number(l.valor)>0?'Pago':'Sem custo'):'A receber', Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||'', Observações:l.obs||''}; });
+      'Nota em nome de':t?.nome||'', 'CPF do tomador':t?.documento||'', 'Forma de pagamento':l.forma_pagamento||'', Convênio:l.convenio||'', Carteirinha:l.convenio_carteirinha||'', Desconto:Number(l.desconto)||0, Valor:Number(l.valor), Situação:l.pago?(Number(l.valor)>0?'Pago':'Sem custo'):'A receber', Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||'', 'Emissão da NF':l.nf_emitida?fdh(l.nf_emitida_em):'', Observações:l.obs||''}; });
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Consultas');
   XLSX.writeFile(wb, 'Consultas.xlsx');
 };
@@ -189,7 +189,7 @@ window.formConsulta = (id, pre={}) => {
     <label class="f" id="cqNfW"><span>Nota fiscal</span><select id="cqNf">${nfSis?'<option value="sis">Emitida pelo sistema</option>':`<option value="agora">Emitir agora pelo sistema</option><option value="fora">Já emitida (informar o número)</option><option value="nao">Não emitir agora</option>`}</select></label>
     <label class="f hidden" id="cqNfNumW"><span>Nº da nota fiscal</span><input id="cqNfNum" value="${esc(ed?.nf_numero||'')}" placeholder="Ex.: 123"></label>
     <label class="f s2" id="cqTomW"><span>Nota em nome de</span><select id="cqTom"></select></label>
-    ${nfSis?`<div class="s4" style="font-size:13px;margin:-4px 0 10px">NFS-e nº <b>${esc(ed.nf_numero||'')}</b> emitida pelo sistema, presa a esta consulta. <button type="button" class="btn sm" onclick="baixarDanfse('${ed.id}')">Baixar NF</button> <button type="button" class="btn sm danger" onclick="cancelarNfse('${ed.id}')">Cancelar nota</button></div>`:''}
+    ${nfSis?`<div class="s4" style="font-size:13px;margin:-4px 0 10px">NFS-e nº <b>${esc(ed.nf_numero||'')}</b> emitida pelo sistema${ed.nf_emitida_em?' em '+fdh(ed.nf_emitida_em):''}, presa a esta consulta. <button type="button" class="btn sm" onclick="baixarDanfse('${ed.id}')">Baixar NF</button> <button type="button" class="btn sm danger" onclick="cancelarNfse('${ed.id}')">Cancelar nota</button></div>`:''}
     <label class="f s4"><span>Observações</span><input id="cqObs" value="${esc(l.obs||'')}" placeholder="Opcional"></label>
   </div>
   <div class="err" id="cqErr"></div>
@@ -688,7 +688,7 @@ VIEWS.relatorios = () => {
 window.exportarRelCons = () => { const {L,de,ate} = window._relCons||{L:[]}; const wb=XLSX.utils.book_new();
   const t=$('#tblRcAgr'); if(t) XLSX.utils.book_append_sheet(wb, XLSX.utils.table_to_sheet(t,{raw:false}), 'Por '+AGR_C[RQ.agrupar].slice(0,24));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(L.map(l=>{ const p=byId(S.clientes,l.cliente_id), tm=tomadorDe(l);
-    return {Data:fdata(l.data), Paciente:p?.nome||'', Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'], 'Nota em nome de':tm?.nome||'', 'CPF do tomador':tm?.documento||'', 'Forma de pagamento':Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo', Convênio:l.convenio||'', Carteirinha:l.convenio_carteirinha||'', Desconto:Number(l.desconto)||0, Valor:Number(l.valor), Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||''}; })), 'Consultas');
+    return {Data:fdata(l.data), Paciente:p?.nome||'', Tipo:TIPOS_CONS[l.consulta_tipo], Atendimento:ATEND[l.atendimento||'particular'], 'Nota em nome de':tm?.nome||'', 'CPF do tomador':tm?.documento||'', 'Forma de pagamento':Number(l.valor)>0?(l.forma_pagamento||''):'Sem custo', Convênio:l.convenio||'', Carteirinha:l.convenio_carteirinha||'', Desconto:Number(l.desconto)||0, Valor:Number(l.valor), Declarado:l.declarado?'Sim':'Não', 'Nº NF':l.nf_numero||'', 'Emissão da NF':l.nf_emitida?fdh(l.nf_emitida_em):''}; })), 'Consultas');
   XLSX.writeFile(wb, `relatorio_consultas_${de}_a_${ate}.xlsx`); };
 
 /* painel: só indicadores de consultório, nada de despesas, contas ou cartões */

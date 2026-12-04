@@ -63,6 +63,10 @@ function nFiltrosNotas(){ let n=0;
   if(NF.preset!==NF_PADRAO.preset) n++; return n; }
 window.notasLimpar = () => { Object.assign(NF, JSON.parse(JSON.stringify(NF_PADRAO))); render(); };
 
+// data e hora da emissão (horário de Brasília)
+const fdh = ts => { if(!ts) return ''; const d=new Date(ts); if(isNaN(d)) return '';
+  return d.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}).replace(',',' às'); };
+const emissaoDe = x => x.sit==='pendente' ? '' : fdh((x.e&&x.e.emitida_em) || x.l.nf_emitida_em);
 const NF_SIT = {emitida:'Emitida', pendente:'Pendente', cancelada:'Cancelada'};
 const NF_ORIG = {sistema:'Emitida pelo sistema', fora:'Emitida fora do sistema', teste:'Nota de teste'};
 
@@ -125,7 +129,7 @@ function pintarNotas(){
     ${temCanc?`<div class="card kpi"><div class="lbl">Canceladas</div><div class="val">${brl(soma('cancelada'))}</div><div class="sub">${qtd('cancelada')} nota(s)</div></div>`:''}
   </div>`:''}
   <div class="card" style="padding:0"><div class="tbl-wrap"><table><thead><tr><th>Nº da nota</th><th>Data</th><th>Paciente</th><th>Descrição</th><th>Situação</th><th class="num">Valor</th><th class="no-print"></th></tr></thead><tbody>
-  ${L.map(x=>`<tr><td><b>${esc(String(x.numero||'—'))}</b>${origem(x)}</td><td>${fdata(x.data)}</td><td>${esc(nomeCli(x.l.cliente_id))}</td><td>${esc(x.l.descricao||'')}</td><td>${pill(x)}</td><td class="num">${brl(x.l.valor)}</td><td class="num no-print" style="white-space:nowrap">${acoes(x)}</td></tr>`).join('')
+  ${L.map(x=>`<tr><td><b>${esc(String(x.numero||'—'))}</b>${origem(x)}</td><td>${fdata(x.data)}${emissaoDe(x)?`<br><span class="muted" style="font-size:12px">emitida ${emissaoDe(x)}</span>`:''}</td><td>${esc(nomeCli(x.l.cliente_id))}</td><td>${esc(x.l.descricao||'')}</td><td>${pill(x)}</td><td class="num">${brl(x.l.valor)}</td><td class="num no-print" style="white-space:nowrap">${acoes(x)}</td></tr>`).join('')
     || `<tr><td colspan="7" class="empty">Nada encontrado com esses filtros.</td></tr>`}
   ${L.length&&verTotais()?`<tr><td colspan="5"><b>Total (${L.length})</b></td><td class="num"><b>${brl(L.reduce((t,x)=>t+Number(x.l.valor),0))}</b></td><td class="no-print"></td></tr>`:''}
   </tbody></table></div></div>
@@ -134,7 +138,7 @@ function pintarNotas(){
 
 window.exportarNotas = () => {
   const L = ordenarNotas(notasFiltradas().filter(x => NF.sit==='todas' || x.sit===NF.sit));
-  const rows = L.map(x=>({ 'Nº da nota': x.numero||'', 'Data': fdata(x.data), 'Cliente': nomeCliPuro(x.l.cliente_id), 'Descrição': x.l.descricao||'',
+  const rows = L.map(x=>({ 'Nº da nota': x.numero||'', 'Data': fdata(x.data), 'Emissão': emissaoDe(x), 'Cliente': nomeCliPuro(x.l.cliente_id), 'Descrição': x.l.descricao||'',
     'Situação': NF_SIT[x.sit], 'Origem': NF_ORIG[x.origem]||'', 'Valor': Number(x.l.valor) }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Notas fiscais');
