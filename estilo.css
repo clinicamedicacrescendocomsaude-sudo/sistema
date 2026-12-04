@@ -247,3 +247,23 @@ details.ms[open] summary{border-color:var(--accent)}
 @media (max-width:700px){ .cq-tipos{grid-template-columns:1fr 1fr} }
 /* consultório: uma área só */
 .area-switch{display:none!important}
+/* tela de entrada: cena animada (pediatria) */
+.login-marca > .lm-cena{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none}
+.login-marca{background:radial-gradient(120% 90% at 20% 15%,#6f86cf 0%,#4D63A8 45%,#2E3F75 100%)}
+.lm-cena .nv{position:absolute;left:-30%;width:220px;height:70px;background:#fff;opacity:.13;border-radius:60px;transform:scale(var(--s));animation:nuvem var(--d) linear infinite;animation-delay:var(--dl)}
+.lm-cena .nv::before,.lm-cena .nv::after{content:"";position:absolute;background:#fff;border-radius:50%}
+.lm-cena .nv::before{width:100px;height:100px;left:30px;top:-48px}
+.lm-cena .nv::after{width:72px;height:72px;left:110px;top:-30px}
+@keyframes nuvem{from{left:-30%}to{left:115%}}
+.lm-cena .es{position:absolute;width:4px;height:4px;border-radius:50%;background:#fff;box-shadow:0 0 8px 2px rgba(255,255,255,.55);transform:scale(var(--t));animation:brilho 4s ease-in-out infinite;animation-delay:var(--dl)}
+@keyframes brilho{0%,100%{opacity:.15}50%{opacity:.9}}
+.lm-cena .bl{position:absolute;bottom:-160px;width:58px;height:72px;border-radius:50% 50% 48% 48%/58% 58% 42% 42%;background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.75) 0 9%,transparent 10%),var(--c);opacity:.85;transform:scale(var(--s));animation:sobe var(--d) linear infinite,balanca 3.2s ease-in-out infinite alternate;animation-delay:var(--dl),var(--dl)}
+.lm-cena .bl::before{content:"";position:absolute;left:50%;bottom:-7px;width:10px;height:9px;margin-left:-5px;background:var(--c);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.lm-cena .bl::after{content:"";position:absolute;left:50%;top:100%;width:1.5px;height:90px;margin-top:2px;background:linear-gradient(rgba(255,255,255,.7),rgba(255,255,255,0))}
+@keyframes sobe{0%{bottom:-170px}100%{bottom:115%}}
+@keyframes balanca{from{margin-left:-14px;rotate:-6deg}to{margin-left:14px;rotate:6deg}}
+.lm-cena .pg{position:absolute;width:20px;height:40px;color:#fff;opacity:0;animation:passo 10s ease-in-out infinite;animation-delay:calc(var(--i) * .6s)}
+@keyframes passo{0%{opacity:0}6%{opacity:.55}45%{opacity:.4}65%,100%{opacity:0}}
+.login-marca .simb-svg{opacity:.09}
+.login-marca h2.frase{text-shadow:0 2px 18px rgba(20,30,70,.35)}
+@media (prefers-reduced-motion: reduce){ .lm-cena *{animation:none!important} .lm-cena .bl{bottom:30%} .lm-cena .pg{opacity:.35} }
