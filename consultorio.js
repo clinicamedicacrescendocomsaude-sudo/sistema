@@ -652,3 +652,15 @@ WIDGETS.fin.graf_fluxo = {t:'Gráfico: faturamento, 12 meses', tam:'card', f:()=
   const meses=[]; for(let i=11;i>=0;i--) meses.push(ym(addMeses(S.mes+'-01',-i)));
   graficos.push(new Chart(el.querySelector('canvas'),{type:'bar',data:{labels:meses.map(m=>MES_C[+m.slice(5)-1]+'/'+m.slice(2,4)),datasets:[
     {label:'Faturado',data:meses.map(m=>consultas().filter(l=>ym(l.data)===m).reduce((s,l)=>s+Number(l.valor),0)),backgroundColor:CORES[0],borderRadius:4,borderSkipped:'bottom',maxBarThickness:16}]},options:optsBar()})); }};
+
+/* telefone no formato (38) 9 9209-4422, formatado enquanto digita */
+mascaraTel = v => { let d = String(v||'').replace(/\D/g,''); if(d.length>11 && d.startsWith('55')) d = d.slice(2);
+  if(d.length===11) return `(${d.slice(0,2)}) ${d[2]} ${d.slice(3,7)}-${d.slice(7)}`;
+  if(d.length===10) return `(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`;
+  return String(v||''); };
+const telParcial = v => { const d = String(v||'').replace(/\D/g,'').slice(0,11); if(!d) return '';
+  if(d.length<=2) return '(' + d; let s = `(${d.slice(0,2)}) `, r = d.slice(2);
+  if(d.length===11 || (r[0]==='9' && r.length>1)){ s += r[0] + (r.length>1?' ':''); r = r.slice(1); }
+  return s + (r.length>4 ? r.slice(0,4)+'-'+r.slice(4) : r); };
+document.addEventListener('input', e => { const t = e.target; if(!(t instanceof HTMLInputElement) || !/^kTel\d*$/.test(t.id)) return;
+  if(e.inputType && e.inputType.startsWith('delete')) return; const fim = t.selectionStart===t.value.length; t.value = telParcial(t.value); if(fim) t.setSelectionRange(t.value.length, t.value.length); });
