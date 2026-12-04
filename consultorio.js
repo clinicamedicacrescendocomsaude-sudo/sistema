@@ -175,7 +175,7 @@ window.formConsulta = (id, pre={}) => {
     <label class="f s4"><span>Observações</span><input id="cqObs" value="${esc(l.obs||'')}" placeholder="Opcional"></label>
   </div>
   <div class="err" id="cqErr"></div>
-  <div class="modal-actions">${ed?'<button class="btn danger" id="cqDel" style="margin-right:auto">Excluir</button>':''}<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="cqOk">Salvar</button></div>`, {largo:true});
+  <div class="modal-actions">${ed && !(sec && ed.nf_emitida)?'<button class="btn danger" id="cqDel" style="margin-right:auto">Excluir</button>':''}<button class="btn" onclick="fecharModal()">Cancelar</button><button class="btn pri" id="cqOk">Salvar</button></div>`, {largo:true});
   $('#cqSit').value = sitIni; if(!nfSis) $('#cqNf').value = nfIni;
   let tipo = l.consulta_tipo, valorManual = !!ed;
   $('#cqAt').value = l.atendimento || 'particular';
@@ -266,7 +266,7 @@ window.formConsulta = (id, pre={}) => {
     modalSujo=false; fecharModal(); toast('Consulta salva.'); render();
     if(emitir) setTimeout(()=>emitirNfse(salvo.id), 300);
   };
-  if(ed) $('#cqDel').onclick = () => { if(ed.nf_emitida){ toast('Esta consulta tem nota fiscal. Cancele a nota antes de excluir.'); return; }
+  if(ed && $('#cqDel')) $('#cqDel').onclick = () => { if(ed.nf_emitida){ toast(sec ? 'Acesso negado: consulta com nota fiscal emitida' : 'Esta consulta tem nota fiscal. Cancele a nota antes de excluir.'); return; }
     confirmar('Excluir esta consulta?', async()=>{ await q(sb.from('lancamentos').delete().eq('id',ed.id)); S.lanc=S.lanc.filter(x=>x.id!==ed.id); fecharModal(); toast('Consulta excluída.'); render(); }); };
 };
 // nota emitida pelo sistema (registro em nfse_emissoes) x número informado à mão
