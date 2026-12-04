@@ -14,15 +14,24 @@ const ORIGENS_CONS = ['Indicação de outro paciente','Indicação de médico','
 NAV.splice(0, NAV.length,
   {id:'painel', t:'Painel'},
   {id:'consultas', t:'Consultas'},
+  {id:'pacientes', t:'Pacientes e responsáveis'},
   {id:'pendentes', t:'A receber'},
   {id:'notas', t:'Notas fiscais'},
   {id:'relatorios', t:'Relatórios'},
   {sep:'Gestão'},
   {id:'config', t:'Tabela de preços'});
-window.NAV_PROC.splice(0, window.NAV_PROC.length,
-  {id:'p_clientes', t:'Pacientes e responsáveis', perm:['clientes','ver']},
-  {sep:'Administração', perm:['admin','x']},
-  {id:'p_usuarios', t:'Usuários', perm:['admin','x']});
+// uma área só: sem a divisão Financeiro / Clientes
+window.abrirCliente = id => { S.cliAtual=id; S.view='paciente'; render(); window.scrollTo(0,0); };
+const _renderOrig = render;
+render = () => { S.area='fin'; if(S.view && S.view.startsWith('p_')) S.view = S.view==='p_cliente' ? 'paciente' : 'pacientes';
+  _renderOrig();
+  if(['pacientes','paciente'].includes(S.view)){ $('#periodoBox').classList.add('hidden');
+    if(S.view==='paciente') $('#title').textContent = byId(S.clientes,S.cliAtual)?.nome || 'Cadastro';
+    document.querySelectorAll('#nav a').forEach(a=>a.classList.toggle('on', a.dataset.v==='pacientes'));
+    const b=$('#btnNovo'), c=S.view==='paciente'&&byId(S.clientes,S.cliAtual);
+    if(c && ehPaciente(c)){ b.textContent='+ Consulta'; b.onclick=()=>formConsulta(null,{cliente_id:c.id}); }
+    else if(c){ b.textContent='+ Paciente'; b.onclick=()=>formPaciente(null,null,{representante_id:c.id}); }
+    else { b.textContent=PQ.aba==='resp'?'+ Responsável':'+ Paciente'; b.onclick=()=>PQ.aba==='resp'?formResponsavel():formPaciente(); } } };
 
 /* ---------- configuração (tabela de preços), guardada no cadastro do consultório ---------- */
 const _carregarPrefsOrig = carregarPrefs;
@@ -53,13 +62,6 @@ const ultimaCobrada = (pacId, data, ignorar) => consultas().filter(l => l.client
 const diasEntreD = (a,b) => Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/86400000);
 
 /* ---------- botão principal e abertura de lançamentos de consulta ---------- */
-window.botaoNovoProc = () => { const b=$('#btnNovo'); b.classList.remove('hidden');
-  if(S.view==='p_usuarios' && ehDono()){ b.textContent='+ Usuário'; b.onclick=()=>formMembro(); return; }
-  if(S.view==='p_cliente'){ const c=byId(S.clientes,S.cliAtual);
-    if(ehPaciente(c) && ehDono()){ b.textContent='+ Consulta'; b.onclick=()=>formConsulta(null,{cliente_id:c.id}); return; }
-    if(c && pode('clientes','editar')){ b.textContent='+ Paciente'; b.onclick=()=>formPaciente(null,null,{representante_id:c.id}); return; } }
-  if(pode('clientes','editar')){ b.textContent='+ Paciente'; b.onclick=()=>formPaciente(); return; }
-  b.classList.add('hidden'); };
 const _formLancOrig = window.formLanc;
 window.formLanc = (id, pre={}) => { const l = id && byId(S.lanc,id);
   if(l && l.consulta_tipo) return formConsulta(id);
@@ -243,9 +245,9 @@ function nfEmitidaPeloSistema(l){ return !!(S.nfSisIds && S.nfSisIds.has(l.id));
    PACIENTES E RESPONSÁVEIS
    ===================================================================== */
 const PQ = {aba:'pac', busca:'', ativo:'1', atend:'', aniv:'', ordem:'nome'};
-VIEWS.p_clientes = () => {
+VIEWS.pacientes = () => {
   const P = PQ.aba==='pac';
-  const sel = (k, opts) => `<select onchange="PQ['${k}']=this.value;VIEWS.p_clientes()">${opts.map(([v,t])=>`<option value="${v}" ${PQ[k]===v?'selected':''}>${t}</option>`).join('')}</select>`;
+  const sel = (k, opts) => `<select onchange="PQ['${k}']=this.value;VIEWS.pacientes()">${opts.map(([v,t])=>`<option value="${v}" ${PQ[k]===v?'selected':''}>${t}</option>`).join('')}</select>`;
   let C = (P ? listaPacientes() : responsaveis()).filter(c => PQ.ativo==='' || String(c.ativo!==false?1:0)===PQ.ativo);
   if(P && PQ.atend) C = C.filter(c => (c.atendimento||'particular')===PQ.atend);
   const h=hoje();
@@ -259,8 +261,8 @@ VIEWS.p_clientes = () => {
   if(PQ.ordem==='recente') C.sort((a,c)=>((ult(c)?.data)||'').localeCompare((ult(a)?.data)||''));
   else if(PQ.ordem==='cad') C.sort((a,c)=>(c.created_at||'').localeCompare(a.created_at||''));
   $('#view').innerHTML = `
-  <div class="filters"><div class="seg"><button class="${P?'on':''}" onclick="PQ.aba='pac';VIEWS.p_clientes()">Pacientes (${listaPacientes().length})</button><button class="${!P?'on':''}" onclick="PQ.aba='resp';VIEWS.p_clientes()">Responsáveis (${responsaveis().length})</button></div>
-    <input data-fid="pqB" placeholder="${P?'Buscar paciente, responsável, CPF ou telefone...':'Buscar responsável, CPF, telefone ou paciente...'}" value="${esc(PQ.busca)}" style="min-width:280px" oninput="PQ.busca=this.value;clearTimeout(window._pqT);window._pqT=setTimeout(()=>{VIEWS.p_clientes();const i=document.querySelector('[data-fid=pqB]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)">
+  <div class="filters"><div class="seg"><button class="${P?'on':''}" onclick="PQ.aba='pac';render()">Pacientes (${listaPacientes().length})</button><button class="${!P?'on':''}" onclick="PQ.aba='resp';render()">Responsáveis (${responsaveis().length})</button></div>
+    <input data-fid="pqB" placeholder="${P?'Buscar paciente, responsável, CPF ou telefone...':'Buscar responsável, CPF, telefone ou paciente...'}" value="${esc(PQ.busca)}" style="min-width:280px" oninput="PQ.busca=this.value;clearTimeout(window._pqT);window._pqT=setTimeout(()=>{VIEWS.pacientes();const i=document.querySelector('[data-fid=pqB]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)">
     <span class="grow"></span><span class="muted">${C.length} ${P?'paciente(s)':'responsável(is)'}</span>
     ${pode('clientes','editar')?`<button class="btn pri" onclick="${P?'formPaciente()':'formResponsavel()'}">+ ${P?'Paciente':'Responsável'}</button>`:''}</div>
   ${caixaFiltros('pac', `<div class="card no-print" style="margin-bottom:14px"><div class="filters" style="margin:0">
@@ -283,14 +285,14 @@ VIEWS.p_clientes = () => {
 const ymd = i => { const d=new Date(); d.setDate(d.getDate()+i); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 
 /* ---------- ficha do paciente ou do responsável ---------- */
-VIEWS.p_cliente = () => {
-  const c = byId(S.clientes, S.cliAtual); if(!c){ S.view='p_clientes'; return render(); }
+VIEWS.paciente = () => {
+  const c = byId(S.clientes, S.cliAtual); if(!c){ S.view='pacientes'; return render(); }
   const campo = (r,v) => v ? `<div class="list-item"><span class="muted" style="width:150px">${r}</span><span class="grow">${v}</span></div>` : '';
   const end = c.endereco || montarEndereco(c);
   const linhaCons = l => `<div class="list-item" style="cursor:pointer" onclick="formConsulta('${l.id}')"><span class="grow">${fdata(l.data)} · ${TIPOS_CONS[l.consulta_tipo]}${!ehPaciente(c)?' <span class="muted">· '+esc(nomeCliPuro(l.cliente_id))+'</span>':''}<br><span class="muted" style="font-size:12px">${ATEND[l.atendimento||'particular']}${l.forma_pagamento?' · '+esc(l.forma_pagamento):''}${tomadorDe(l)?' · nota: '+esc(tomadorDe(l).nome):''}</span></span><b>${brl(l.valor)}</b> ${pillSit(l)} ${pillNf(l)}</div>`;
   if(ehPaciente(c)){
     const rs = respsDoPac(c), L = consDoPac(c.id), sum = a=>a.reduce((s,l)=>s+Number(l.valor),0);
-    $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="S.view='p_clientes';render()">‹ Pacientes</button><span class="grow"></span>
+    $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="S.view='pacientes';render()">‹ Pacientes</button><span class="grow"></span>
       ${pode('clientes','editar')?`<button class="btn" onclick="formPaciente('${c.id}')">Editar cadastro</button>`:''}${ehDono()?`<button class="btn pri" onclick="formConsulta(null,{cliente_id:'${c.id}'})">+ Consulta</button>`:''}</div>
     <div class="grid g2"><div>
       <div class="card"><div style="font-size:22px;font-weight:600;margin-bottom:10px">${esc(c.nome)}${c.ativo===false?' <span class="pill neu">inativo</span>':''}</div>
@@ -303,7 +305,7 @@ VIEWS.p_cliente = () => {
     </div></div>`;
   } else {
     const ps = pacsDoResp(c.id), L = consultas().filter(l => ps.some(p=>p.id===l.cliente_id) || l.tomador_id===c.id).sort((a,b)=>b.data.localeCompare(a.data));
-    $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="PQ.aba='resp';S.view='p_clientes';render()">‹ Responsáveis</button><span class="grow"></span>
+    $('#view').innerHTML = `<div class="filters"><button class="btn" onclick="PQ.aba='resp';S.view='pacientes';render()">‹ Responsáveis</button><span class="grow"></span>
       ${pode('clientes','editar')?`<button class="btn" onclick="formResponsavel('${c.id}')">Editar cadastro</button><button class="btn pri" onclick="formPaciente(null,null,{representante_id:'${c.id}'})">+ Paciente</button>`:''}</div>
     <div class="grid g2"><div>
       <div class="card"><div style="font-size:22px;font-weight:600;margin-bottom:10px">${esc(c.nome)}</div>
@@ -387,7 +389,7 @@ window.formPaciente = (id, aoSalvar, pre={}) => {
     if(aoSalvar) aoSalvar(novo); else if(!id){ abrirCliente(novo.id); } else render();
   };
   if(id && $('#ppDel')) $('#ppDel').onclick = () => { if(consDoPac(id).length){ toast('Este paciente tem consultas. Marque como inativo em vez de excluir.'); return; }
-    confirmar('Excluir este paciente?', async()=>{ await q(sb.from('clientes').delete().eq('id',id)); S.clientes=S.clientes.filter(x=>x.id!==id); fecharModal(); S.view='p_clientes'; render(); }); };
+    confirmar('Excluir este paciente?', async()=>{ await q(sb.from('clientes').delete().eq('id',id)); S.clientes=S.clientes.filter(x=>x.id!==id); fecharModal(); S.view='pacientes'; render(); }); };
 };
 
 window.formResponsavel = (id, aoSalvar, pre={}) => {
@@ -455,7 +457,7 @@ window.formResponsavel = (id, aoSalvar, pre={}) => {
     if(aoSalvar) aoSalvar(novo); else render();
   };
   if(id && $('#kDel')) $('#kDel').onclick = () => { if(pacsDoResp(id).length){ toast('Este responsável tem pacientes ligados. Troque o responsável deles antes, ou marque como inativo.'); return; }
-    confirmar('Excluir este responsável?', async()=>{ await q(sb.from('clientes').delete().eq('id',id)); S.clientes=S.clientes.filter(x=>x.id!==id); fecharModal(); S.view='p_clientes'; render(); }); };
+    confirmar('Excluir este responsável?', async()=>{ await q(sb.from('clientes').delete().eq('id',id)); S.clientes=S.clientes.filter(x=>x.id!==id); fecharModal(); S.view='pacientes'; render(); }); };
 };
 
 /* =====================================================================
@@ -492,7 +494,7 @@ WIDGETS.fin.cons_atend = {t:'Lista: consultas por tipo e atendimento', tam:'card
 WIDGETS.fin.cons_pag = {t:'Lista: recebido por forma de pagamento', tam:'card', f:()=>{ const L=consMes().filter(l=>l.pago&&Number(l.valor)>0), por={}; L.forEach(l=>{ const k=l.forma_pagamento||'Não informado'; por[k]=(por[k]||0)+Number(l.valor); });
   return `<h3>Recebido no mês por forma de pagamento</h3>${Object.entries(por).sort((a,b)=>b[1]-a[1]).map(([k,v])=>`<div class="list-item"><span class="grow">${esc(k)}</span><b>${brl(v)}</b></div>`).join('')||'<div class="empty">Nada recebido neste mês.</div>'}`; }};
 WIDGETS.fin.aniv = {t:'Lista: aniversariantes da semana', tam:'card', f:()=>{ const dias=[...Array(8)].map((_,i)=>ymd(i).slice(5)); const A=listaPacientes().filter(p=>p.ativo!==false&&p.nascimento&&dias.includes(p.nascimento.slice(5))).sort((a,b)=>dias.indexOf(a.nascimento.slice(5))-dias.indexOf(b.nascimento.slice(5)));
-  return `<h3>Aniversariantes da semana</h3>${A.map(p=>`<div class="list-item" style="cursor:pointer" onclick="S.area='proc';abrirCliente('${p.id}')"><span class="grow"><b>${esc(p.nome)}</b> <span class="muted">· ${fdata(p.nascimento).slice(0,5)}</span></span><span class="muted">faz ${(idadeDe(p.nascimento)||0)+(p.nascimento.slice(5)===hoje().slice(5)?0:1)} ano(s)</span></div>`).join('')||'<div class="empty">Ninguém faz aniversário nos próximos 7 dias.</div>'}`; }};
+  return `<h3>Aniversariantes da semana</h3>${A.map(p=>`<div class="list-item" style="cursor:pointer" onclick="abrirCliente('${p.id}')"><span class="grow"><b>${esc(p.nome)}</b> <span class="muted">· ${fdata(p.nascimento).slice(0,5)}</span></span><span class="muted">faz ${(idadeDe(p.nascimento)||0)+(p.nascimento.slice(5)===hoje().slice(5)?0:1)} ano(s)</span></div>`).join('')||'<div class="empty">Ninguém faz aniversário nos próximos 7 dias.</div>'}`; }};
 WIDGETS.fin.prox_rec = {t:'Lista: a receber', tam:'card', f:()=>{ const L=consultas().filter(l=>!l.pago).sort((a,b)=>a.data.localeCompare(b.data));
   return `<h3>Consultas a receber</h3>${L.slice(0,10).map(l=>`<div class="list-item"><span class="grow">${esc(nomeCliPuro(l.cliente_id))} <span class="muted">· ${fdata(l.data)} · ${TIPOS_CONS[l.consulta_tipo]}</span></span><b>${brl(l.valor)}</b><button class="btn sm" onclick="baixar('${l.id}')">Receber</button></div>`).join('')||'<div class="empty">Nada a receber.</div>'}`; }};
 PAINEL_PADRAO.escritorio = ['cons_mes','fat_mes','ticket','nf_pend','graf_fluxo','cons_atend','cons_pag','aniv','prox_rec'].map(id=>({id}));

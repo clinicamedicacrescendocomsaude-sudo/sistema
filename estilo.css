@@ -245,3 +245,5 @@ details.ms[open] summary{border-color:var(--accent)}
 .cq-aviso:empty{display:none}
 .cq-sec{font-size:12px;text-transform:uppercase;color:var(--ink2);margin:6px 0 6px;border-top:1px solid var(--line);padding-top:10px}
 @media (max-width:700px){ .cq-tipos{grid-template-columns:1fr 1fr} }
+/* consultório: uma área só */
+.area-switch{display:none!important}
