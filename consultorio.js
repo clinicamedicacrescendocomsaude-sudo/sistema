@@ -721,19 +721,20 @@ window.salvarInatividade = async () => { const n = Math.floor(Number($('#cfgInat
   const r = await sb.from('escritorio').update({config}).eq('id',1).select();
   if(r.error || !r.data?.length){ toast('Não foi possível salvar: '+(r.error?.message||'sem permissão')); return; }
   S.cfgCons = config; toast(n ? 'Sua conta sai sozinha depois de '+n+' minuto'+(n>1?'s':'')+' sem uso.' : 'Sua conta não sai sozinha.'); };
-(() => { let ultimo = Date.now();
+(() => { let ultimo = Date.now(), avisoAte = 0;
   ['mousemove','mousedown','keydown','touchstart','scroll','wheel'].forEach(ev => addEventListener(ev, () => { ultimo = Date.now(); }, {passive:true, capture:true}));
   setInterval(async () => {
     const min = S.user ? tempoInatividade() : 0;
     if(!min){ ultimo = Date.now(); return; }
     if(Date.now() - ultimo < min*60000) return;
     ultimo = Date.now();
-    try{ sessionStorage.setItem('saiuInatividade','1'); }catch(e){}
-    await sb.auth.signOut({scope:'local'}); location.reload();
+    // aviso na tela de entrada, sem recarregar a página; some quando a pessoa entrar de novo
+    try{ if(!document.getElementById('avisoInat')){ const d = document.createElement('p'); d.id = 'avisoInat';
+      d.textContent = 'Sessão encerrada por inatividade. Entre de novo.';
+      d.style.cssText = 'margin:10px 0 0;font-size:13px;text-align:center;color:#9a5b00;font-weight:600';
+      (document.getElementById('loginForm') || document.getElementById('login')).appendChild(d); } }catch(e){ console.error('aviso', e); }
+    avisoAte = Date.now() + 3000; // ignora o "entrou" atrasado que o próprio encerramento pode disparar
+    await sb.auth.signOut({scope:'local'});
   }, 5000);
-  addEventListener('DOMContentLoaded', () => { try{ if(sessionStorage.getItem('saiuInatividade')){ sessionStorage.removeItem('saiuInatividade');
-    const p = document.querySelector('#login .muted:last-child') || document.querySelector('#login');
-    const d = document.createElement('p'); d.textContent = 'Sessão encerrada por inatividade. Entre de novo.';
-    d.style.cssText = 'margin:10px 0 0;font-size:13px;text-align:center;color:#9a5b00;font-weight:600';
-    (document.querySelector('#login form') || p).appendChild(d); } }catch(e){} });
+  sb.auth.onAuthStateChange((ev, sessao) => { if(ev === 'SIGNED_IN' && sessao?.user && Date.now() > avisoAte) document.getElementById('avisoInat')?.remove(); });
 })();
