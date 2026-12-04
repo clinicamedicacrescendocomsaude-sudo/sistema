@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 permissions:
   id-token: write
-  contents: read
+  contents: write
   actions: read
 jobs:
   backup:
@@ -71,3 +71,15 @@ jobs:
           with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=60) as s:
               s.login(de, senha); s.send_message(m)
           print("Backup enviado para", de, "(", len(dados), "bytes )")
+      - name: Manter o agendamento ativo
+        run: |
+          # Uma vez por mes (dia 1) ou em execucao manual grava a data do ultimo backup,
+          # para o GitHub nao desligar o agendamento por 60 dias sem alteracoes.
+          if [ "$(TZ=America/Sao_Paulo date +%d)" != "01" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then echo "Hoje nao precisa."; exit 0; fi
+          git config user.name "robo-backup"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --ff-only origin main || true
+          echo "Ultimo backup: $(TZ=America/Sao_Paulo date '+%d/%m/%Y %H:%M') (copia n ${{ github.run_number }})" > .github/backup-ultimo.txt
+          git add .github/backup-ultimo.txt
+          git commit -m "Registro do backup ${{ github.run_number }}" || exit 0
+          git push origin HEAD:main
